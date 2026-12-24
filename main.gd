@@ -41,6 +41,15 @@ var _overlay_dirty: bool = true
 var _known_milestones: int = 0
 var _speed_before_event: int = -1
 
+# Multi-touch gesture state (Issue #3 owner mobile/touch requirement)
+var _touches: Dictionary = {}
+var _touch_start_pos: Dictionary = {}
+var _touch_moved_px: float = 0.0
+var _two_finger_active: bool = false
+var _touch_prev_dist: float = 0.0
+var _touch_prev_angle: float = 0.0
+var _touch_prev_center: Vector2 = Vector2.ZERO
+
 
 func _ready() -> void:
 	rng.randomize()
@@ -346,8 +355,28 @@ func _show_status(msg: String) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if not st.pressed:
+			var was_single: bool = (_touches.size() == 1 and not _two_finger_active and _touches.has(st.index))
+			_touches.erase(st.index)
+			_touch_start_pos.erase(st.index)
+			if was_single and bool(state.is_painting):
+				var to_commit_t: Array = state.preview_tiles.duplicate()
+				state.is_painting = false
+				state.drag_start = null
+				state.preview_tiles = []
+				_commit_tiles(to_commit_t)
+				_cursor_dirty = true
+			if _touches.size() < 2:
+				_two_finger_active = false
+				_touch_prev_dist = 0.0
+		return
+
 	# Ensure drag states always release even if pointer ends over HUD controls
 	if event is InputEventMouseButton:
+		if event.device == InputEvent.DEVICE_ID_EMULATION:
+			return
 		var mb := event as InputEventMouseButton
 		if not mb.pressed:
 			if mb.button_index == MOUSE_BUTTON_RIGHT:
@@ -364,7 +393,87 @@ func _input(event: InputEvent) -> void:
 				_cursor_dirty = true
 
 
+func _handle_screen_touch(st: InputEventScreenTouch) -> void:
+	if st.pressed:
+		_touches[st.index] = st.position
+		_touch_start_pos[st.index] = st.position
+		if _touches.size() == 1:
+			_touch_moved_px = 0.0
+			_two_finger_active = false
+			var tile_pos := renderer.screen_to_tile(st.position)
+			if str(state.tool) != Constants.TOOLS.INSPECT:
+				state.hover_tile = tile_pos
+				state.is_painting = true
+				state.drag_start = tile_pos
+				state.preview_tiles = _compute_drag_tiles(tile_pos, tile_pos)
+				_cursor_dirty = true
+			else:
+				if CityState.get_tile(city, tile_pos.x, tile_pos.y) != null:
+					state.selected_tile = tile_pos
+					_cursor_dirty = true
+		elif _touches.size() >= 2:
+			_two_finger_active = true
+			state.is_painting = false
+			state.drag_start = null
+			state.preview_tiles = []
+			_cursor_dirty = true
+			var keys := _touches.keys()
+			var p0: Vector2 = _touches[keys[0]]
+			var p1: Vector2 = _touches[keys[1]]
+			_touch_prev_dist = maxf(1.0, p0.distance_to(p1))
+			_touch_prev_angle = (p1 - p0).angle()
+			_touch_prev_center = (p0 + p1) * 0.5
+
+
+func _handle_screen_drag(sd: InputEventScreenDrag) -> void:
+	if not _touches.has(sd.index):
+		_touches[sd.index] = sd.position
+	else:
+		_touches[sd.index] = sd.position
+
+	if _touches.size() >= 2:
+		var keys := _touches.keys()
+		var p0: Vector2 = _touches[keys[0]]
+		var p1: Vector2 = _touches[keys[1]]
+		var dist: float = maxf(1.0, p0.distance_to(p1))
+		var angle: float = (p1 - p0).angle()
+		var center: Vector2 = (p0 + p1) * 0.5
+		if _touch_prev_dist > 1.0:
+			renderer.zoom_by(clampf(_touch_prev_dist / dist, 0.80, 1.25))
+			var ang_delta: float = wrapf(angle - _touch_prev_angle, -PI, PI)
+			if absf(ang_delta) > 0.002:
+				renderer.orbit_by(Vector2(-ang_delta * 165.0, 0.0))
+			renderer.pan_by(center - _touch_prev_center, city)
+		_touch_prev_dist = dist
+		_touch_prev_angle = angle
+		_touch_prev_center = center
+		_two_finger_active = true
+		return
+
+	if _two_finger_active:
+		return
+
+	_touch_moved_px += sd.relative.length()
+	if str(state.tool) == Constants.TOOLS.INSPECT:
+		renderer.pan_by(sd.relative, city)
+		return
+	if bool(state.is_painting) and state.drag_start != null:
+		var tile_pos := renderer.screen_to_tile(sd.position)
+		state.hover_tile = tile_pos
+		var next_preview := _compute_drag_tiles(state.drag_start, tile_pos)
+		if next_preview != state.preview_tiles:
+			state.preview_tiles = next_preview
+			_cursor_dirty = true
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		_handle_screen_touch(event as InputEventScreenTouch)
+		return
+	if event is InputEventScreenDrag:
+		_handle_screen_drag(event as InputEventScreenDrag)
+		return
+
 	if event is InputEventKey and event.pressed and not event.echo:
 		var kc: int = event.keycode
 		if kc == KEY_ESCAPE:
@@ -409,6 +518,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event is InputEventMouseButton:
+		if event.device == InputEvent.DEVICE_ID_EMULATION:
+			return
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
 			renderer.zoom_by(0.88)
@@ -444,6 +555,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event is InputEventMouseMotion:
+		if event.device == InputEvent.DEVICE_ID_EMULATION:
+			return
 		var mm := event as InputEventMouseMotion
 		if bool(state.is_orbiting):
 			renderer.orbit_by(mm.relative)
