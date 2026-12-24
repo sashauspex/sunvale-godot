@@ -113,19 +113,35 @@ var _foliage_shader: Shader
 var _water_mat: ShaderMaterial
 var _win_lit_mat: StandardMaterial3D
 var _win_unlit_mat: StandardMaterial3D
+var _win_lit_mats: Array = []
+var _win_slot_counter: int = 0
 var _headlight_mat: StandardMaterial3D
 var _taillight_mat: StandardMaterial3D
 var _lamp_bulb_mat: StandardMaterial3D
 var _smoke_mat: StandardMaterial3D
+var _house_smoke_mat: StandardMaterial3D
 var _cursor_mat: StandardMaterial3D
 var _preview_ok_mat: StandardMaterial3D
 var _preview_bad_mat: StandardMaterial3D
 var _radius_mat: StandardMaterial3D
+var _sky_mat: ShaderMaterial
 var _ambient_particles: CPUParticles3D
 var _story_boat: Node3D
 var _boat_base_y: float = -0.06
 var _quality_level: int = 2
 var _max_people_cap: int = 72
+
+# Day/sunset cycle & seasonal state (Issue #2 owner checklist)
+var day_cycle_enabled: bool = true
+var _time_of_day: float = 0.72 # starts at approved muted golden sunset
+var _day_cycle_speed: float = 1.0 / 96.0
+var _evening_factor: float = 0.72
+var _current_season: int = 1 # 0=spring, 1=summer, 2=autumn, 3=winter
+var _house_smoke_puffs: Array = []
+var _season_garlands: Array = []
+var _foliage_base_colors: Dictionary = {}
+var _grass_base_colors: Dictionary = {}
+var _roof_base_colors: Dictionary = {}
 
 
 func _init() -> void:
@@ -278,6 +294,10 @@ func _get_textured_mat(key: String, color: Color, tex_key: String, roughness: fl
 		mat.normal_scale = normal_scale
 	mat.uv1_scale = Vector3(uv_scale, uv_scale, uv_scale)
 	_mat_cache[key] = mat
+	if key.begins_with("grass_pbr_") or key == "park_lawn_pbr" or key == "valley_floor":
+		_grass_base_colors[key] = color
+	elif key.begins_with("roof_pbr_"):
+		_roof_base_colors[key] = color
 	return mat
 
 
@@ -288,6 +308,17 @@ func _init_shared_materials() -> void:
 	_win_lit_mat.emission_enabled = true
 	_win_lit_mat.emission = Color("#e0aa5e")
 	_win_lit_mat.emission_energy_multiplier = 1.65
+
+	# 4 staggered window groups so lights switch on one by one at sunset/dusk
+	_win_lit_mats.clear()
+	for wi in range(4):
+		var wm := StandardMaterial3D.new()
+		wm.albedo_color = Color("#f2d492").lerp(Color("#e8c882"), float(wi) * 0.12)
+		wm.roughness = 0.25
+		wm.emission_enabled = true
+		wm.emission = Color("#e0aa5e").lerp(Color("#d9984e"), float(wi) * 0.12)
+		wm.emission_energy_multiplier = 1.65
+		_win_lit_mats.append(wm)
 
 	_win_unlit_mat = StandardMaterial3D.new()
 	_win_unlit_mat.albedo_color = Color("#334155")
@@ -315,6 +346,11 @@ func _init_shared_materials() -> void:
 	_smoke_mat.albedo_color = Color(0.95, 0.84, 0.78, 0.65)
 	_smoke_mat.roughness = 1.0
 	_smoke_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+	_house_smoke_mat = StandardMaterial3D.new()
+	_house_smoke_mat.albedo_color = Color(0.92, 0.88, 0.84, 0.42)
+	_house_smoke_mat.roughness = 1.0
+	_house_smoke_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 
 	_cursor_mat = StandardMaterial3D.new()
 	_cursor_mat.albedo_color = Color(1.0, 0.97, 0.82, 0.85)
@@ -366,6 +402,10 @@ void fragment() {
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back;
 
+uniform vec3 sky_refl_zenith : source_color = vec3(0.45, 0.54, 0.66);
+uniform vec3 sky_refl_horizon : source_color = vec3(0.90, 0.72, 0.54);
+uniform vec3 sun_glint_col : source_color = vec3(0.95, 0.84, 0.66);
+
 varying vec3 v_world_pos;
 
 void vertex() {
@@ -387,17 +427,17 @@ void fragment() {
 	vec3 col = mix(deep_col, mid_col, smoothstep(0.15, 0.65, wave));
 	col = mix(col, bright_col, smoothstep(0.60, 0.95, wave) * 0.68);
 
-	// Fresnel reflection of soft sunset sky (dusty blue zenith -> pale gold horizon)
+	// Fresnel reflection of current dynamic sky (day / sunset / dusk)
 	float ndv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
 	float fresnel = pow(1.0 - ndv, 3.0);
-	vec3 sky_refl = mix(vec3(0.45, 0.54, 0.66), vec3(0.90, 0.72, 0.54), smoothstep(0.0, 1.0, fresnel));
+	vec3 sky_refl = mix(sky_refl_zenith, sky_refl_horizon, smoothstep(0.0, 1.0, fresnel));
 	col = mix(col, sky_refl, fresnel * 0.58);
 
 	// Subtle shoreline foam shimmer & sun glints riding the current
 	float glint = smoothstep(0.86, 0.99, wave);
 	float current_foam = smoothstep(0.91, 0.995, streak * (0.5 + 0.5 * w2));
 	col = mix(col, vec3(0.88, 0.89, 0.86), current_foam * 0.22);
-	col = mix(col, vec3(0.95, 0.84, 0.66), glint * 0.44);
+	col = mix(col, sun_glint_col, glint * 0.44);
 
 	ALBEDO = col;
 	ALPHA = 0.90;
@@ -409,6 +449,20 @@ void fragment() {
 	_water_mat.shader = shader
 
 
+func _get_win_mat(powered: bool, slot_hint: int = -1) -> StandardMaterial3D:
+	if not powered:
+		return _win_unlit_mat
+	if _win_lit_mats.is_empty():
+		return _win_lit_mat
+	var idx: int
+	if slot_hint >= 0:
+		idx = slot_hint % _win_lit_mats.size()
+	else:
+		idx = _win_slot_counter % _win_lit_mats.size()
+		_win_slot_counter += 1
+	return _win_lit_mats[idx]
+
+
 func _get_foliage_mat(key: String, color: Color) -> ShaderMaterial:
 	if _mat_cache.has(key):
 		return _mat_cache[key]
@@ -416,6 +470,7 @@ func _get_foliage_mat(key: String, color: Color) -> ShaderMaterial:
 	smat.shader = _foliage_shader
 	smat.set_shader_parameter("albedo_color", color)
 	_mat_cache[key] = smat
+	_foliage_base_colors[key] = color
 	return smat
 
 
@@ -424,44 +479,48 @@ func _setup_environment_and_lights() -> void:
 	sky_shader.code = """
 shader_type sky;
 
+uniform vec3 zenith_col : source_color = vec3(0.36, 0.44, 0.56);
+uniform vec3 horizon_col : source_color = vec3(0.89, 0.70, 0.52);
+uniform vec3 ground_tint : source_color = vec3(0.30, 0.29, 0.32);
+uniform vec3 cloud_low_col : source_color = vec3(0.92, 0.78, 0.64);
+uniform vec3 cloud_high_col : source_color = vec3(0.84, 0.79, 0.77);
+uniform vec3 sun_halo_col : source_color = vec3(0.96, 0.78, 0.52);
+
 void sky() {
 	vec3 dir = normalize(EYEDIR);
 	float h = clamp(dir.y, 0.0, 1.0);
-	vec3 zenith = vec3(0.36, 0.44, 0.56);
-	vec3 horizon = vec3(0.89, 0.70, 0.52);
-	vec3 ground_col = vec3(0.30, 0.29, 0.32);
 
-	vec3 col = mix(horizon, zenith, pow(h, 0.45));
+	vec3 col = mix(horizon_col, zenith_col, pow(h, 0.45));
 	if (dir.y < 0.0) {
-		col = mix(horizon * 0.88, ground_col, clamp(-dir.y * 4.0, 0.0, 1.0));
+		col = mix(horizon_col * 0.88, ground_tint, clamp(-dir.y * 4.0, 0.0, 1.0));
 	}
 
-	// Soft drifting high clouds in the muted sunset sky
+	// Soft drifting high clouds in the muted sky
 	if (dir.y > 0.02) {
 		vec2 uv = dir.xz / (dir.y + 0.18);
 		float drift = TIME * 0.012;
 		float c1 = sin(uv.x * 1.4 + drift) * cos(uv.y * 1.1 - drift * 0.6);
 		float c2 = sin(uv.x * 2.9 - uv.y * 1.7 + drift * 1.3);
 		float cloud = smoothstep(0.22, 0.78, c1 * 0.6 + c2 * 0.4) * smoothstep(0.02, 0.20, dir.y);
-		vec3 cloud_col = mix(vec3(0.92, 0.78, 0.64), vec3(0.84, 0.79, 0.77), h);
+		vec3 cloud_col = mix(cloud_low_col, cloud_high_col, h);
 		col = mix(col, cloud_col, cloud * 0.38);
 	}
 
 	// Soft sun halo
 	if (LIGHT0_ENABLED) {
 		float sun_dot = max(dot(dir, LIGHT0_DIRECTION), 0.0);
-		col += vec3(0.96, 0.78, 0.52) * pow(sun_dot, 12.0) * 0.28;
+		col += sun_halo_col * pow(sun_dot, 12.0) * 0.28;
 		col += vec3(1.0, 0.90, 0.72) * smoothstep(0.9965, 0.9992, sun_dot) * 0.9;
 	}
 
 	COLOR = col;
 }
 """
-	var sky_mat := ShaderMaterial.new()
-	sky_mat.shader = sky_shader
+	_sky_mat = ShaderMaterial.new()
+	_sky_mat.shader = sky_shader
 
 	var sky := Sky.new()
-	sky.sky_material = sky_mat
+	sky.sky_material = _sky_mat
 
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
@@ -513,6 +572,216 @@ void sky() {
 	fill_light.shadow_enabled = false
 	fill_light.transform.basis = Basis.looking_at(Vector3(-0.6, -0.7, -0.4).normalized(), Vector3.UP)
 	add_child(fill_light)
+	_apply_day_cycle_visuals()
+
+
+func set_day_cycle_enabled(enabled: bool) -> void:
+	day_cycle_enabled = enabled
+	if not day_cycle_enabled:
+		_time_of_day = 0.72 # snap to signature muted golden sunset
+	_apply_day_cycle_visuals()
+
+
+func get_time_of_day() -> float:
+	return _time_of_day
+
+
+func get_evening_factor() -> float:
+	return _evening_factor
+
+
+func get_season_index() -> int:
+	return _current_season
+
+
+func _apply_day_cycle_visuals() -> void:
+	# 4 muted realistic keyframes:
+	# 0.00/1.00 = twilight dusk, 0.26 = soft misty dawn, 0.50 = natural day, 0.72 = signature golden sunset
+	var t: float = fposmod(_time_of_day, 1.0)
+	var zenith: Color
+	var horizon: Color
+	var sun_col: Color
+	var sun_eng: float
+	var amb_col: Color
+	var amb_eng: float
+	var fog_col: Color
+	var expo: float
+	var shadow_op: float
+	var evening: float
+	var sun_dir: Vector3
+
+	if t < 0.26:
+		var k: float = smoothstep(0.0, 0.26, t)
+		zenith = Color(0.18, 0.23, 0.34).lerp(Color(0.38, 0.48, 0.60), k)
+		horizon = Color(0.46, 0.42, 0.46).lerp(Color(0.86, 0.74, 0.62), k)
+		sun_col = Color("#8fa2be").lerp(Color("#f0d1a8"), k)
+		sun_eng = lerpf(0.38, 1.25, k)
+		amb_col = Color("#9aa6bc").lerp(Color("#e8dfd0"), k)
+		amb_eng = lerpf(0.36, 0.56, k)
+		fog_col = Color("#5d6272").lerp(Color("#d4c5b2"), k)
+		expo = lerpf(0.82, 0.90, k)
+		shadow_op = lerpf(0.45, 0.62, k)
+		evening = lerpf(1.0, 0.35, k)
+		sun_dir = Vector3(-0.78, -0.22 - k * 0.28, 0.42).normalized()
+	elif t < 0.50:
+		var k2: float = smoothstep(0.26, 0.50, t)
+		zenith = Color(0.38, 0.48, 0.60).lerp(Color(0.42, 0.54, 0.68), k2)
+		horizon = Color(0.86, 0.74, 0.62).lerp(Color(0.82, 0.84, 0.86), k2)
+		sun_col = Color("#f0d1a8").lerp(Color("#f5eee0"), k2)
+		sun_eng = lerpf(1.25, 1.52, k2)
+		amb_col = Color("#e8dfd0").lerp(Color("#e4e6e2"), k2)
+		amb_eng = lerpf(0.56, 0.62, k2)
+		fog_col = Color("#d4c5b2").lerp(Color("#cbd1d4"), k2)
+		expo = lerpf(0.90, 0.91, k2)
+		shadow_op = lerpf(0.62, 0.58, k2)
+		evening = lerpf(0.35, 0.0, k2)
+		sun_dir = Vector3(lerpf(-0.78, 0.12, k2), lerpf(-0.50, -0.82, k2), 0.52).normalized()
+	elif t < 0.72:
+		var k3: float = smoothstep(0.50, 0.72, t)
+		zenith = Color(0.42, 0.54, 0.68).lerp(Color(0.36, 0.44, 0.56), k3)
+		horizon = Color(0.82, 0.84, 0.86).lerp(Color(0.89, 0.70, 0.52), k3)
+		sun_col = Color("#f5eee0").lerp(Color("#f2c894"), k3)
+		sun_eng = lerpf(1.52, 1.45, k3)
+		amb_col = Color("#e4e6e2").lerp(Color("#e8dcc8"), k3)
+		amb_eng = lerpf(0.62, 0.50, k3)
+		fog_col = Color("#cbd1d4").lerp(Color("#d8c0a4"), k3)
+		expo = lerpf(0.91, 0.88, k3)
+		shadow_op = lerpf(0.58, 0.66, k3)
+		evening = lerpf(0.0, 0.72, k3)
+		sun_dir = Vector3(lerpf(0.12, 0.66, k3), lerpf(-0.82, -0.46, k3), lerpf(0.52, 0.59, k3)).normalized()
+	else:
+		var k4: float = smoothstep(0.72, 1.0, t)
+		zenith = Color(0.36, 0.44, 0.56).lerp(Color(0.18, 0.23, 0.34), k4)
+		horizon = Color(0.89, 0.70, 0.52).lerp(Color(0.46, 0.42, 0.46), k4)
+		sun_col = Color("#f2c894").lerp(Color("#8fa2be"), k4)
+		sun_eng = lerpf(1.45, 0.38, k4)
+		amb_col = Color("#e8dcc8").lerp(Color("#9aa6bc"), k4)
+		amb_eng = lerpf(0.50, 0.36, k4)
+		fog_col = Color("#d8c0a4").lerp(Color("#5d6272"), k4)
+		expo = lerpf(0.88, 0.82, k4)
+		shadow_op = lerpf(0.66, 0.45, k4)
+		evening = lerpf(0.72, 1.0, k4)
+		sun_dir = Vector3(lerpf(0.66, 0.82, k4), lerpf(-0.46, -0.18, k4), 0.50).normalized()
+
+	_evening_factor = evening
+
+	if _sky_mat != null:
+		_sky_mat.set_shader_parameter("zenith_col", zenith)
+		_sky_mat.set_shader_parameter("horizon_col", horizon)
+		_sky_mat.set_shader_parameter("ground_tint", horizon.darkened(0.55))
+		_sky_mat.set_shader_parameter("cloud_low_col", horizon.lerp(Color(0.95, 0.88, 0.80), 0.35))
+		_sky_mat.set_shader_parameter("cloud_high_col", zenith.lerp(Color(0.88, 0.85, 0.84), 0.55))
+		_sky_mat.set_shader_parameter("sun_halo_col", sun_col)
+
+	if _water_mat != null:
+		_water_mat.set_shader_parameter("sky_refl_zenith", zenith.lerp(Color(0.45, 0.54, 0.66), 0.25))
+		_water_mat.set_shader_parameter("sky_refl_horizon", horizon)
+		_water_mat.set_shader_parameter("sun_glint_col", sun_col.lightened(0.18))
+
+	if sun_light != null:
+		sun_light.light_color = sun_col
+		sun_light.light_energy = sun_eng
+		sun_light.shadow_opacity = shadow_op
+		sun_light.transform.basis = Basis.looking_at(sun_dir, Vector3.UP)
+
+	if world_env != null and world_env.environment != null:
+		var e: Environment = world_env.environment
+		e.ambient_light_color = amb_col
+		e.ambient_light_energy = amb_eng
+		e.fog_light_color = fog_col
+		e.tonemap_exposure = expo
+
+	# Staggered evening windows switch on group by group (0 -> 3)
+	var thresholds := [0.18, 0.34, 0.50, 0.66]
+	for wi in range(_win_lit_mats.size()):
+		var wm: StandardMaterial3D = _win_lit_mats[wi]
+		var ramp: float = smoothstep(thresholds[wi] - 0.10, thresholds[wi] + 0.12, evening)
+		wm.emission_enabled = ramp > 0.04
+		wm.emission_energy_multiplier = lerpf(0.0, 1.95, ramp)
+		wm.albedo_color = Color("#465668").lerp(Color("#f2d492"), ramp)
+
+	# Streetlamps warm up gently into dusk
+	if _lamp_bulb_mat != null:
+		var l_ramp: float = smoothstep(0.12, 0.58, evening)
+		_lamp_bulb_mat.emission_enabled = l_ramp > 0.05
+		_lamp_bulb_mat.emission_energy_multiplier = lerpf(0.1, 2.45, l_ramp)
+
+
+func sync_season(city: Dictionary) -> void:
+	var tick: int = int(city.get("tick", 0))
+	# Keep baseline lush green meadow on initial untouched frame (tick < 2),
+	# then reflect calendar months naturally in muted realistic tones.
+	var next_season: int = 1
+	if tick >= 2:
+		var m: int = tick % 12
+		if m >= 2 and m <= 4:
+			next_season = 0 # spring
+		elif m >= 5 and m <= 7:
+			next_season = 1 # summer
+		elif m >= 8 and m <= 10:
+			next_season = 2 # autumn
+		else:
+			next_season = 3 # winter
+	_current_season = next_season
+	_apply_season_colors()
+
+
+func _apply_season_colors() -> void:
+	# Foliage tints (pines stay evergreen; deciduous trees shift muted ochre/amber in autumn or frost-olive in winter)
+	for key in _foliage_base_colors.keys():
+		var base_c: Color = _foliage_base_colors[key]
+		var target_c: Color = base_c
+		if str(key).begins_with("fol_sway_g") or str(key) == "fol_sway_hi_g":
+			if _current_season == 0:
+				target_c = base_c.lerp(Color("#6b9459"), 0.20) # fresh spring
+			elif _current_season == 2:
+				var autumn_col := Color("#9e7242") if (hash(key) % 2 == 0) else Color("#a8864c")
+				target_c = base_c.lerp(autumn_col, 0.52) # muted autumn amber
+			elif _current_season == 3:
+				target_c = base_c.lerp(Color("#8c968d"), 0.42) # frosted winter olive
+		elif str(key).begins_with("fol_sway_p"):
+			if _current_season == 0:
+				target_c = base_c.lightened(0.08) # spring bloom
+			elif _current_season == 2:
+				target_c = base_c.lerp(Color("#9e7a56"), 0.42)
+			elif _current_season == 3:
+				target_c = base_c.lerp(Color("#c6cbd0"), 0.45)
+		elif str(key).begins_with("pine_sway_"):
+			if _current_season == 3:
+				target_c = base_c.lerp(Color("#bcc7cc"), 0.24) # light pine frost
+		if _mat_cache.has(key):
+			var smat := _mat_cache[key] as ShaderMaterial
+			if smat != null:
+				smat.set_shader_parameter("albedo_color", target_c)
+
+	# Meadow grass tints (subtle realistic shifts)
+	for gkey in _grass_base_colors.keys():
+		var gb: Color = _grass_base_colors[gkey]
+		var gt: Color = gb
+		if _current_season == 0:
+			gt = gb.lerp(Color("#658c55"), 0.16)
+		elif _current_season == 2:
+			gt = gb.lerp(Color("#787c52"), 0.28)
+		elif _current_season == 3:
+			gt = gb.lerp(Color("#909a90"), 0.34)
+		if _mat_cache.has(gkey):
+			var gm := _mat_cache[gkey] as StandardMaterial3D
+			if gm != null:
+				gm.albedo_color = gt
+
+	# Gentle frost dust on roofs during winter
+	for rkey in _roof_base_colors.keys():
+		var rb: Color = _roof_base_colors[rkey]
+		var rt: Color = rb.lerp(Color("#cfd5d9"), 0.32) if _current_season == 3 else rb
+		if _mat_cache.has(rkey):
+			var rm := _mat_cache[rkey] as StandardMaterial3D
+			if rm != null:
+				rm.albedo_color = rt
+
+	# Subtle winter garlands on park plazas
+	for gnode in _season_garlands:
+		if is_instance_valid(gnode):
+			(gnode as Node3D).visible = (_current_season == 3)
 
 
 func _setup_ambient_particles() -> void:
@@ -709,6 +978,8 @@ func rebuild_city(city: Dictionary) -> void:
 	_smoke_puffs.clear()
 	_fountain_jets.clear()
 	_alert_beacons.clear()
+	_house_smoke_puffs.clear()
+	_season_garlands.clear()
 
 	_build_diorama_base(city)
 
@@ -914,11 +1185,14 @@ func _refresh_animated_refs() -> void:
 	_smoke_puffs.clear()
 	_fountain_jets.clear()
 	_alert_beacons.clear()
+	_house_smoke_puffs.clear()
+	_season_garlands.clear()
 	for row in _tile_nodes:
 		for node in row:
 			if node == null or not is_instance_valid(node):
 				continue
 			_collect_animated_from_node(node)
+	_apply_season_colors()
 
 
 func _collect_animated_from_node(node: Node) -> void:
@@ -936,6 +1210,14 @@ func _collect_animated_from_node(node: Node) -> void:
 				"origin": node.position,
 				"phase": float(node.get_meta("smoke_phase", 0.0)),
 			})
+		elif kind == "house_smoke":
+			_house_smoke_puffs.append({
+				"node": node,
+				"origin": node.position,
+				"phase": float(node.get_meta("smoke_phase", 0.0)),
+			})
+		elif kind == "season_garland":
+			_season_garlands.append(node)
 		elif kind == "fountain":
 			_fountain_jets.append({
 				"node": node,
@@ -1375,7 +1657,7 @@ func _build_house(root: Node3D, pos: Vector3, footprint: Vector2, wall_h: float,
 	var door_mat := _get_textured_mat("house_door_pbr", Color("#7c5338"), "wood", 0.78, 0.0, 1.0, 0.30)
 	var chimney_mat := _get_textured_mat("chimney_pbr", Color("#8a5846"), "brick", 0.88, 0.0, 1.5, 0.45)
 	var bush_mat := _get_mat("fol_g_1", GREEN_FOLIAGE[1], 0.82)
-	var win_mat := _win_lit_mat if powered else _win_unlit_mat
+	var win_mat := _get_win_mat(powered)
 
 	# Stone foundation plinth
 	var plinth_h: float = 0.075
@@ -1406,12 +1688,17 @@ func _build_house(root: Node3D, pos: Vector3, footprint: Vector2, wall_h: float,
 	if add_dormer:
 		_add_box(house, Vector3(0.22, 0.18, 0.22), Vector3(footprint.x * 0.18, wall_base + wall_h + roof_h * 0.34, footprint.y * 0.24), wall_mat)
 		_add_prism_roof(house, Vector3(0.26, 0.12, 0.26), Vector3(footprint.x * 0.18, wall_base + wall_h + roof_h * 0.34 + 0.13, footprint.y * 0.24), roof_mat)
-		_add_box(house, Vector3(0.11, 0.10, 0.03), Vector3(footprint.x * 0.18, wall_base + wall_h + roof_h * 0.34, footprint.y * 0.24 + 0.115), win_mat)
+		_add_box(house, Vector3(0.11, 0.10, 0.03), Vector3(footprint.x * 0.18, wall_base + wall_h + roof_h * 0.34, footprint.y * 0.24 + 0.115), _get_win_mat(powered))
 
-	# Brick chimney with stone cap
+	# Brick chimney with stone cap + delicate chimney smoke wisps (Issue #2 living city)
 	var ch_pos := Vector3(footprint.x * 0.28, wall_base + wall_h + roof_h * 0.50, -footprint.y * 0.20)
 	_add_box(house, Vector3(0.12, roof_h * 0.90, 0.12), ch_pos, chimney_mat)
 	_add_box(house, Vector3(0.155, 0.035, 0.155), Vector3(ch_pos.x, wall_base + wall_h + roof_h * 0.95, ch_pos.z), stone_mat)
+	if roof_idx % 2 == 0:
+		for si in range(2):
+			var hpuff := _add_sphere(house, 0.065, Vector3(ch_pos.x, wall_base + wall_h + roof_h * 1.05, ch_pos.z), _house_smoke_mat)
+			hpuff.set_meta("anim_kind", "house_smoke")
+			hpuff.set_meta("smoke_phase", float(si) * 0.5 + float(roof_idx) * 0.23 + pos.x * 0.31)
 
 	# Wooden front door + doorstep + warm wall lantern
 	_add_box(house, Vector3(0.16, 0.24, 0.04), Vector3(0.0, wall_base + 0.12, hz + 0.015), door_mat)
@@ -1484,7 +1771,7 @@ func _build_residential(root: Node3D, tile: Dictionary) -> void:
 		var roof_mat := _get_textured_mat("roof_pbr_%d" % r1, ROOF_COLORS[r1], "roof", 0.66, 0.0, 2.0, 0.60)
 		var timber_mat := _get_textured_mat("house_timber_pbr", Color("#6b4c37"), "wood", 0.84, 0.0, 1.5, 0.32)
 		var balc_mat := _get_mat("apt_balcony", Color("#b8ad99"), 0.72)
-		var win_mat := _win_lit_mat if powered else _win_unlit_mat
+		var win_mat := _get_win_mat(powered)
 
 		_add_box(root, Vector3(1.56, 0.14, 1.44), Vector3(0.0, 0.07, 0.0), stone_mat)
 		_add_box(root, Vector3(1.48, 1.28, 1.36), Vector3(0.0, 0.78, 0.0), wall_mat)
@@ -1534,7 +1821,7 @@ func _build_commercial(root: Node3D, tile: Dictionary) -> void:
 		return
 
 	var powered: bool = bool(tile.powered)
-	var win_mat := _win_lit_mat if powered else _win_unlit_mat
+	var win_mat := _get_win_mat(powered)
 	var h0: int = tile_hash(int(tile.x), int(tile.y), 5)
 	var use_slate_awning: bool = (h0 % 2) == 1
 	var awning_tex: String = "awning_slate" if use_slate_awning else "awning_terracotta"
@@ -1607,7 +1894,7 @@ func _build_industrial(root: Node3D, tile: Dictionary) -> void:
 		return
 
 	var powered: bool = bool(tile.powered)
-	var win_mat := _win_lit_mat if powered else _win_unlit_mat
+	var win_mat := _get_win_mat(powered)
 	var wall_col: Color = Color("#7c4f41") if level >= 2 else Color("#93604e")
 	var wall_mat := _get_textured_mat("ind_brick_pbr_%d" % mini(2, level), wall_col, "brick", 0.86, 0.0, 2.2, 0.55)
 	var roof_mat := _get_textured_mat("ind_roof_pbr", Color("#64696e"), "roof", 0.72, 0.15, 1.8, 0.45)
@@ -1723,6 +2010,15 @@ func _build_park(root: Node3D, tile: Dictionary) -> void:
 	_build_pine_tree(root, Vector3(-0.62, 0.0, 0.62), 1.02, 0)
 	_build_tree(root, Vector3(0.62, 0.0, 0.62), 1.08, true, 2)
 
+	# Subtle muted-gold winter garlands (visible only during winter season months)
+	var garland := Node3D.new()
+	garland.set_meta("anim_kind", "season_garland")
+	garland.visible = (_current_season == 3)
+	root.add_child(garland)
+	for gi in range(8):
+		var ga: float = float(gi) * TAU / 8.0
+		_add_sphere(garland, 0.032, Vector3(cos(ga) * 0.48, 0.34 + sin(ga * 2.0) * 0.05, sin(ga) * 0.48), _lamp_bulb_mat)
+
 
 func _build_power(root: Node3D, tile: Dictionary) -> void:
 	# Concrete/stone ring foundation pad with boulders (sprite sheet Row 2 col 4)
@@ -1784,7 +2080,7 @@ func _build_clinic(root: Node3D, tile: Dictionary) -> void:
 	var sky_mat := _get_mat("comm_sky", Color("#7d94a6"), 0.4)
 	var cross_mat := _get_mat("clinic_cross", Color("#b04f42"), 0.52)
 	var bush_mat := _get_mat("fol_g_1", GREEN_FOLIAGE[1], 0.82)
-	var win_mat := _win_lit_mat if bool(tile.connected) else _win_unlit_mat
+	var win_mat := _get_win_mat(bool(tile.connected), 0)
 
 	# Stone base plinth + limestone main building + flat parapet roof (sprite sheet Row 2 col 3)
 	_add_box(root, Vector3(1.56, 0.14, 1.44), Vector3(0.0, 0.07, 0.0), stone_mat)
@@ -2091,6 +2387,9 @@ func sync_people(city: Dictionary, dt: float, paused: bool, time_sec: float) -> 
 
 func update_animations(dt: float, paused: bool, time_sec: float) -> void:
 	if not paused:
+		if day_cycle_enabled:
+			_time_of_day = fposmod(_time_of_day + dt * _day_cycle_speed, 1.0)
+			_apply_day_cycle_visuals()
 		for r in _turbine_rotors:
 			var node: Node3D = r.node
 			if is_instance_valid(node):
@@ -2104,6 +2403,18 @@ func update_animations(dt: float, paused: bool, time_sec: float) -> void:
 			node.position = origin + Vector3(puff * 0.55, puff * 0.95, -puff * 0.25)
 			var sc: float = (0.7 + puff * 1.4) * (1.0 - puff * 0.35)
 			node.scale = Vector3.ONE * maxf(0.15, sc)
+
+	var show_house_smoke: bool = (_current_season >= 2 or _evening_factor > 0.35)
+	for hs in _house_smoke_puffs:
+		var hnode: Node3D = hs.node
+		if is_instance_valid(hnode):
+			hnode.visible = show_house_smoke
+			if show_house_smoke:
+				var hp: float = fmod(time_sec * 0.38 + float(hs.phase), 1.0)
+				var horig: Vector3 = hs.origin
+				hnode.position = horig + Vector3(hp * 0.32, hp * 0.62, -hp * 0.14)
+				var hsc: float = (0.55 + hp * 1.15) * (1.0 - hp * 0.45)
+				hnode.scale = Vector3.ONE * maxf(0.12, hsc)
 
 	for j in _fountain_jets:
 		var node: Node3D = j.node
