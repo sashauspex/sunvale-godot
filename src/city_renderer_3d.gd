@@ -3,6 +3,7 @@ extends Node3D
 const Constants = preload("res://src/constants.gd")
 const MapGen = preload("res://src/map_gen.gd")
 const CityState = preload("res://src/city_state.gd")
+const Transit = preload("res://src/transit.gd")
 
 const TILE_SIZE: float = 2.0
 
@@ -78,6 +79,7 @@ var diorama_root: Node3D
 var tiles_root: Node3D
 var overlay_root: Node3D
 var cars_root: Node3D
+var transit_root: Node3D
 var people_root: Node3D
 var cursor_root: Node3D
 
@@ -97,6 +99,8 @@ var _alert_beacons: Array = []
 
 var cars: Array = []
 var _car_nodes: Array = []
+var _transit_nodes: Array = []
+var _transit_states: Array = []
 var people: Array = []
 var _people_nodes: Array = []
 var _rng := RandomNumberGenerator.new()
@@ -149,6 +153,10 @@ func _ready() -> void:
 	cars_root = Node3D.new()
 	cars_root.name = "CarsRoot"
 	add_child(cars_root)
+
+	transit_root = Node3D.new()
+	transit_root.name = "TransitRoot"
+	add_child(transit_root)
 
 	people_root = Node3D.new()
 	people_root.name = "PeopleRoot"
@@ -653,6 +661,12 @@ func rebuild_city(city: Dictionary) -> void:
 	cars.clear()
 	_car_nodes.clear()
 
+	if transit_root != null:
+		for c in transit_root.get_children():
+			c.queue_free()
+	_transit_nodes.clear()
+	_transit_states.clear()
+
 	if people_root != null:
 		for c in people_root.get_children():
 			c.queue_free()
@@ -827,7 +841,7 @@ func _compute_tile_sig(city: Dictionary, x: int, y: int) -> String:
 			road_mask |= (1 << i)
 		if nb != null and nb.terrain == Constants.TERRAIN.WATER:
 			water_mask |= (1 << i)
-	return "%s|%s|%d|%d|%s|%s|%s|%d|%d" % [
+	return "%s|%s|%d|%d|%s|%s|%s|%d|%d|%d|%s" % [
 		str(tile.terrain),
 		str(tile.type),
 		int(tile.level),
@@ -837,6 +851,8 @@ func _compute_tile_sig(city: Dictionary, x: int, y: int) -> String:
 		"1" if bool(tile.service_overloaded) else "0",
 		road_mask,
 		water_mask,
+		int(tile.get("road_tier", 0)),
+		str(tile.get("transit_stop", "")),
 	]
 
 
@@ -1143,12 +1159,17 @@ func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: 
 
 	var is_bridge: bool = tile.type == Constants.TILE_TYPE.BRIDGE
 	var base_y: float = 0.16 if is_bridge else 0.0
-	var road_w: float = 1.06
-	var curb_w: float = 1.26
+	var tier: int = Transit.get_road_tier(tile)
+	var road_w: float = 1.06 if tier == 0 else (1.38 if tier == 1 else 1.66)
+	var curb_w: float = road_w + 0.20
 
 	var curb_mat := _get_mat("bridge_deck" if is_bridge else "road_curb", Color("#b3a58c") if is_bridge else Color("#c9c2b2"), 0.82)
-	var asphalt_mat := _get_textured_mat("asphalt_pbr_b" if is_bridge else "asphalt_pbr", Color("#55585e") if is_bridge else Color("#4a4d52"), "asphalt", 0.84, 0.0, 2.0, 0.40)
+	var asphalt_col: Color = Color("#4a4d52") if tier == 0 else (Color("#42464d") if tier == 1 else Color("#3a3e45"))
+	if is_bridge:
+		asphalt_col = asphalt_col.lightened(0.08)
+	var asphalt_mat := _get_textured_mat("asphalt_pbr_t%d_%s" % [tier, "b" if is_bridge else "r"], asphalt_col, "asphalt", 0.84, 0.0, 2.0, 0.40)
 	var stripe_mat := _get_mat("road_stripe", Color("#e8d9ae"), 0.6)
+	var median_mat := _get_mat("road_median", Color("#b5afa2"), 0.80)
 
 	if is_bridge:
 		# Support piers into water
@@ -1169,29 +1190,43 @@ func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: 
 
 	# Asphalt surface
 	_add_box(root, Vector3(road_w, 0.06, road_w), Vector3(0.0, base_y + 0.03, 0.0), asphalt_mat)
+	var center_mat: StandardMaterial3D = median_mat if tier == 2 else stripe_mat
+	var center_w: float = 0.16 if tier == 2 else (0.12 if tier == 1 else 0.08)
 	if n:
 		_add_box(root, Vector3(road_w, 0.06, 1.0), Vector3(0.0, base_y + 0.03, -0.5), asphalt_mat)
-		_add_box(root, Vector3(0.08, 0.015, 0.36), Vector3(0.0, base_y + 0.065, -0.65), stripe_mat)
+		_add_box(root, Vector3(center_w, 0.025 if tier == 2 else 0.015, 0.42 if tier >= 1 else 0.36), Vector3(0.0, base_y + 0.068, -0.65), center_mat)
 	if s:
 		_add_box(root, Vector3(road_w, 0.06, 1.0), Vector3(0.0, base_y + 0.03, 0.5), asphalt_mat)
-		_add_box(root, Vector3(0.08, 0.015, 0.36), Vector3(0.0, base_y + 0.065, 0.65), stripe_mat)
+		_add_box(root, Vector3(center_w, 0.025 if tier == 2 else 0.015, 0.42 if tier >= 1 else 0.36), Vector3(0.0, base_y + 0.068, 0.65), center_mat)
 	if w:
 		_add_box(root, Vector3(1.0, 0.06, road_w), Vector3(-0.5, base_y + 0.03, 0.0), asphalt_mat)
-		_add_box(root, Vector3(0.36, 0.015, 0.08), Vector3(-0.65, base_y + 0.065, 0.0), stripe_mat)
+		_add_box(root, Vector3(0.42 if tier >= 1 else 0.36, 0.025 if tier == 2 else 0.015, center_w), Vector3(-0.65, base_y + 0.068, 0.0), center_mat)
 	if e:
 		_add_box(root, Vector3(1.0, 0.06, road_w), Vector3(0.5, base_y + 0.03, 0.0), asphalt_mat)
-		_add_box(root, Vector3(0.36, 0.015, 0.08), Vector3(0.65, base_y + 0.065, 0.0), stripe_mat)
+		_add_box(root, Vector3(0.42 if tier >= 1 else 0.36, 0.025 if tier == 2 else 0.015, center_w), Vector3(0.65, base_y + 0.068, 0.0), center_mat)
 	if not n and not s and not w and not e:
 		_add_box(root, Vector3(0.32, 0.015, 0.08), Vector3(0.0, base_y + 0.065, 0.0), stripe_mat)
+
+	# Transit stop shelter (bus or tram)
+	var stop_kind: String = str(tile.get("transit_stop", ""))
+	if not stop_kind.is_empty():
+		var stop_roof_col: Color = Color("#4d7a64") if stop_kind == "bus" else Color("#526d8a")
+		var stop_roof_mat := _get_mat("stop_roof_%s" % stop_kind, stop_roof_col, 0.55)
+		var stop_pole_mat := _get_mat("lamp_pole", Color("#3a3d42"), 0.55, 0.45)
+		var sz_off: float = -(road_w * 0.5 + 0.14)
+		_add_cyl(root, 0.025, 0.025, 0.54, Vector3(-0.26, base_y + 0.27, sz_off), stop_pole_mat, 6)
+		_add_cyl(root, 0.025, 0.025, 0.54, Vector3(0.26, base_y + 0.27, sz_off), stop_pole_mat, 6)
+		_add_box(root, Vector3(0.64, 0.06, 0.26), Vector3(0.0, base_y + 0.54, sz_off), stop_roof_mat)
+		_add_box(root, Vector3(0.08, 0.14, 0.04), Vector3(0.38, base_y + 0.62, sz_off), stop_roof_mat)
 
 	# Warm sunset streetlamps on alternating road edges
 	if not is_bridge and ((x + y) % 2 == 0):
 		var pole_mat := _get_mat("lamp_pole", Color("#3a3d42"), 0.55, 0.45)
-		var lz: float = -0.62 if (x % 2 == 0) else 0.62
-		var lx: float = 0.62 if (y % 2 == 0) else -0.62
-		if not (n and lx == 0.0) and not (s and lx == 0.0):
-			_add_cyl(root, 0.022, 0.03, 0.68, Vector3(lx, base_y + 0.34, lz), pole_mat, 6)
-			_add_sphere(root, 0.055, Vector3(lx, base_y + 0.70, lz), _lamp_bulb_mat)
+		var off_l: float = minf(0.88, road_w * 0.5 + 0.10)
+		var lz: float = -off_l if (x % 2 == 0) else off_l
+		var lx: float = off_l if (y % 2 == 0) else -off_l
+		_add_cyl(root, 0.022, 0.03, 0.68, Vector3(lx, base_y + 0.34, lz), pole_mat, 6)
+		_add_sphere(root, 0.055, Vector3(lx, base_y + 0.70, lz), _lamp_bulb_mat)
 
 	# Bridge railings
 	if is_bridge:
@@ -1656,7 +1691,7 @@ func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
 			continue
 
 		if not paused:
-			var ratio: float = float(tile.traffic) / float(Constants.ROAD_CAPACITY)
+			var ratio: float = float(tile.traffic) / float(Transit.get_road_capacity(tile))
 			var slowdown: float = 0.35 if ratio > 0.9 else (0.65 if ratio > 0.55 else 1.0)
 			car.progress = float(car.progress) + dt * float(car.speed) * slowdown * 1.35
 
@@ -1877,8 +1912,21 @@ func update_cursor_and_previews(city: Dictionary, state: Dictionary) -> void:
 		var p: Vector2i = pt
 		if not CityState.in_bounds(city, p.x, p.y):
 			continue
-		var check := CityState.can_place_tool(city, p.x, p.y, tool_id)
-		var mat := _preview_ok_mat if bool(check.ok) else _preview_bad_mat
+		var check_ok := false
+		if tool_id == "avenue" or tool_id == "highway":
+			var req_t: int = 1 if tool_id == "avenue" else 2
+			var td: Dictionary = city.grid[p.y][p.x]
+			var cost_t: int = Transit.get_road_build_cost(td, req_t)
+			check_ok = (td.type == Constants.TILE_TYPE.EMPTY or (CityState.is_road_like(td) and Transit.get_road_tier(td) < req_t)) and int(city.funds) >= cost_t
+		elif tool_id == "bus_stop" or tool_id == "tram_stop":
+			var sk: String = "bus" if tool_id == "bus_stop" else "tram"
+			var td2: Dictionary = city.grid[p.y][p.x]
+			var scost: int = int((Transit.STOP_META[sk] as Dictionary).cost)
+			check_ok = Transit.is_stop_unlocked(city, sk) and CityState.is_road_like(td2) and bool(td2.connected) and str(td2.get("transit_stop", "")) != sk and int(city.funds) >= scost
+		else:
+			var check := CityState.can_place_tool(city, p.x, p.y, tool_id)
+			check_ok = bool(check.ok)
+		var mat := _preview_ok_mat if check_ok else _preview_bad_mat
 		var t: Dictionary = city.grid[p.y][p.x]
 		var py: float = 0.04 if t.terrain != Constants.TERRAIN.WATER else -0.06
 		_add_box(cursor_root, Vector3(TILE_SIZE * 0.92, 0.08, TILE_SIZE * 0.92), Vector3((float(p.x) + 0.5) * TILE_SIZE, py, (float(p.y) + 0.5) * TILE_SIZE), mat)
@@ -1900,8 +1948,10 @@ func update_cursor_and_previews(city: Dictionary, state: Dictionary) -> void:
 				rad_tiles = float(Constants.TOOL_META[Constants.TOOLS.POWER].radius)
 			elif tool_id == Constants.TOOLS.CLINIC:
 				rad_tiles = float(Constants.TOOL_META[Constants.TOOLS.CLINIC].radius)
-			elif tool_id == Constants.TOOLS.PARK or tool_id == Constants.TOOLS.INDUSTRIAL:
+			elif tool_id == Constants.TOOLS.PARK or tool_id == Constants.TOOLS.INDUSTRIAL or tool_id == "bus_stop":
 				rad_tiles = 3.0
+			elif tool_id == "tram_stop":
+				rad_tiles = 4.0
 
 			if rad_tiles > 0.0:
 				var world_r: float = rad_tiles * TILE_SIZE
@@ -1958,7 +2008,7 @@ func update_overlay(city: Dictionary, overlay_id: String) -> void:
 			if overlay_id == Constants.OVERLAYS.TRAFFIC:
 				if not CityState.is_road_like(tile):
 					continue
-				var ratio: float = float(tile.traffic) / float(Constants.ROAD_CAPACITY)
+				var ratio: float = float(tile.traffic) / float(Transit.get_road_capacity(tile))
 				var col: Color
 				var key: String
 				if not bool(tile.connected):
@@ -2028,3 +2078,78 @@ func update_overlay(city: Dictionary, overlay_id: String) -> void:
 					var bcol := Color(0.88, 0.25, 0.22, 0.85) if over else Color(0.32, 0.78, 0.56, 0.85)
 					var bh: float = 0.3 + load_ratio * 1.4
 					_add_box(overlay_root, Vector3(0.28, bh, 0.28), Vector3(cx + 0.65, 0.1 + bh * 0.5, cz - 0.65), _get_overlay_mat("ov_srv_bar_%s" % ("o" if over else "k"), bcol))
+
+			elif overlay_id == Constants.OVERLAYS.TRANSIT:
+				var stop_k: String = str(tile.get("transit_stop", ""))
+				if not stop_k.is_empty():
+					var scol := Color(0.28, 0.72, 0.54, 0.85) if stop_k == "bus" else Color(0.32, 0.55, 0.82, 0.85)
+					_add_cyl(overlay_root, 0.55, 0.55, 0.28, Vector3(cx, 0.22, cz), _get_overlay_mat("ov_trst_%s" % stop_k, scol), 12)
+				elif bool(tile.get("transit_covered", false)):
+					_add_box(overlay_root, Vector3(TILE_SIZE * 0.90, 0.05, TILE_SIZE * 0.90), Vector3(cx, 0.05, cz), _get_overlay_mat("ov_trst_cov", Color(0.26, 0.62, 0.66, 0.40)))
+
+
+func _create_transit_vehicle_node(kind: String) -> Node3D:
+	var veh := Node3D.new()
+	var col: Color = Color("#5d846c") if kind == "bus" else Color("#526d8a")
+	var trim_col: Color = Color("#e8dfd0")
+	var body_mat := _get_mat("tr_body_%s" % kind, col, 0.42, 0.12)
+	var trim_mat := _get_mat("tr_trim", trim_col, 0.5)
+	var glass_mat := _get_mat("car_cabin", Color("#1e293b"), 0.25, 0.3)
+	var length: float = 0.66 if kind == "bus" else 0.92
+	_add_box(veh, Vector3(0.30, 0.20, length), Vector3(0.0, 0.15, 0.0), body_mat)
+	_add_box(veh, Vector3(0.31, 0.06, length - 0.08), Vector3(0.0, 0.19, 0.0), glass_mat)
+	_add_box(veh, Vector3(0.28, 0.04, length - 0.04), Vector3(0.0, 0.27, 0.0), trim_mat)
+	_add_box(veh, Vector3(0.07, 0.05, 0.03), Vector3(-0.09, 0.10, length * 0.5 + 0.01), _headlight_mat)
+	_add_box(veh, Vector3(0.07, 0.05, 0.03), Vector3(0.09, 0.10, length * 0.5 + 0.01), _headlight_mat)
+	return veh
+
+
+func sync_transit_vehicles(city: Dictionary, dt: float, paused: bool) -> void:
+	if transit_root == null:
+		return
+	var routes: Array = city.get("transit_routes", [])
+	while _transit_nodes.size() < routes.size():
+		var rt: Dictionary = routes[_transit_nodes.size()]
+		var vnode := _create_transit_vehicle_node(str(rt.kind))
+		transit_root.add_child(vnode)
+		_transit_nodes.append(vnode)
+		_transit_states.append({"seg": 0, "t": 0.0, "kind": str(rt.kind)})
+	while _transit_nodes.size() > routes.size():
+		var rem: Node3D = _transit_nodes.pop_back()
+		if rem != null:
+			rem.queue_free()
+		_transit_states.pop_back()
+
+	for i in range(routes.size()):
+		var rt: Dictionary = routes[i]
+		var path: Array = rt.path
+		if path.size() < 2:
+			(_transit_nodes[i] as Node3D).visible = false
+			continue
+		var st: Dictionary = _transit_states[i]
+		var seg: int = posmod(int(st.seg), path.size())
+		if not paused:
+			var speed: float = 0.95 if str(rt.kind) == "bus" else 1.25
+			st.t = float(st.t) + dt * speed
+			if float(st.t) >= 1.0:
+				st.t = 0.0
+				seg = (seg + 1) % path.size()
+				st.seg = seg
+		var a: Vector2i = path[seg]
+		var b: Vector2i = path[(seg + 1) % path.size()]
+		var p0 := Vector3((float(a.x) + 0.5) * TILE_SIZE, 0.08, (float(a.y) + 0.5) * TILE_SIZE)
+		var p1 := Vector3((float(b.x) + 0.5) * TILE_SIZE, 0.08, (float(b.y) + 0.5) * TILE_SIZE)
+		var ta: Variant = CityState.get_tile(city, a.x, a.y)
+		var tb: Variant = CityState.get_tile(city, b.x, b.y)
+		if ta != null and ta.type == Constants.TILE_TYPE.BRIDGE:
+			p0.y = 0.24
+		if tb != null and tb.type == Constants.TILE_TYPE.BRIDGE:
+			p1.y = 0.24
+		var vn: Node3D = _transit_nodes[i]
+		vn.visible = true
+		var dir := p1 - p0
+		var pos := p0.lerp(p1, float(st.t))
+		if dir.length_squared() > 0.001:
+			vn.rotation.y = atan2(dir.x, dir.z)
+			pos += Vector3(dir.z, 0.0, -dir.x).normalized() * 0.28
+		vn.position = pos

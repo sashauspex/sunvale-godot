@@ -243,6 +243,8 @@ static func apply_tool(city: Dictionary, x: int, y: int, tool: String) -> Dictio
 			tile.jobs = 0
 			tile.connected = false
 			tile.traffic = 0
+			tile["road_tier"] = 0
+			tile["transit_stop"] = ""
 		elif tile.terrain == Constants.TERRAIN.FOREST:
 			tile.terrain = Constants.TERRAIN.GRASS
 		recompute_basic_fields(city)

@@ -128,6 +128,7 @@ const OVERLAYS := {
 	"HAPPINESS": "happiness",
 	"POLLUTION": "pollution",
 	"SERVICES": "services",
+	"TRANSIT": "transit",
 }
 
 const LEVEL_POPULATION := [2, 12, 28, 52]

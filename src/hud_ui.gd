@@ -21,6 +21,7 @@ const Constants = preload("res://src/constants.gd")
 const CityState = preload("res://src/city_state.gd")
 const Sim = preload("res://src/sim.gd")
 const Story = preload("res://src/story.gd")
+const Transit = preload("res://src/transit.gd")
 
 const PANEL_BG := Color(0.11, 0.10, 0.11, 0.82)
 const PANEL_BORDER := Color(0.85, 0.78, 0.68, 0.36)
@@ -37,6 +38,7 @@ const OVERLAY_DEFS := [
 	{"id": "happiness", "label": "Счастье", "key": "H"},
 	{"id": "pollution", "label": "Смог", "key": "P"},
 	{"id": "services", "label": "Службы", "key": "V"},
+	{"id": "transit", "label": "Транспорт", "key": "B"},
 ]
 
 var _root: Control
@@ -464,7 +466,7 @@ func _build_bottom_dock() -> void:
 	bottom_v.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	bottom_v.offset_left = 10.0
 	bottom_v.offset_right = -10.0
-	bottom_v.offset_top = -118.0
+	bottom_v.offset_top = -148.0
 	bottom_v.offset_bottom = -8.0
 	bottom_v.alignment = BoxContainer.ALIGNMENT_END
 	bottom_v.add_theme_constant_override("separation", 5)
@@ -485,9 +487,13 @@ func _build_bottom_dock() -> void:
 	dock_panel.add_theme_stylebox_override("panel", _panel_style())
 	dock_center.add_child(dock_panel)
 
+	var dock_v := VBoxContainer.new()
+	dock_v.add_theme_constant_override("separation", 4)
+	dock_panel.add_child(dock_v)
 	var dock_h := HBoxContainer.new()
+	dock_h.alignment = BoxContainer.ALIGNMENT_CENTER
 	dock_h.add_theme_constant_override("separation", 4)
-	dock_panel.add_child(dock_h)
+	dock_v.add_child(dock_h)
 
 	for tool_id in Constants.TOOL_ORDER:
 		var tid: String = str(tool_id)
@@ -502,6 +508,23 @@ func _build_bottom_dock() -> void:
 		b.pressed.connect(func() -> void: tool_selected.emit(tid))
 		dock_h.add_child(b)
 		_tool_buttons[tid] = b
+
+	var tr_h := HBoxContainer.new()
+	tr_h.alignment = BoxContainer.ALIGNMENT_CENTER
+	tr_h.add_theme_constant_override("separation", 5)
+	dock_v.add_child(tr_h)
+	tr_h.add_child(_label("Дороги и транспорт:", 10, TEXT_MUTED))
+	for tr_def in [
+		{"id": "avenue", "txt": "Авеню $30", "tip": "Широкая дорога (пропуск. 80, $2/мес). Можно улучшать улицу."},
+		{"id": "highway", "txt": "Шоссе $50", "tip": "Магистраль с разделителем (пропуск. 130, $4/мес)."},
+		{"id": "bus_stop", "txt": "Автобус $60 [Городок]", "tip": "Остановка автобуса (откр. на «Городке», 360 жит.)."},
+		{"id": "tram_stop", "txt": "Трамвай $120 [Город]", "tip": "Остановка трамвая (откр. на «Городе», 700 жит.)."},
+	]:
+		var xid: String = str(tr_def.id)
+		var xb := _btn(str(tr_def.txt), 10, true, str(tr_def.tip))
+		xb.pressed.connect(func() -> void: tool_selected.emit(xid))
+		tr_h.add_child(xb)
+		_tool_buttons[xid] = xb
 
 	_tool_hint = _label("Осмотр клетки · ПКМ: орбита · СКМ/Shift+ПКМ/WASD: панорама · Колесо: зум · Q/E: поворот", 11, TEXT_MUTED)
 	_tool_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -538,10 +561,11 @@ func _build_modals() -> void:
 		{"k": "res", "t": "Налог с жилья"},
 		{"k": "com", "t": "Налог с коммерции"},
 		{"k": "ind", "t": "Налог с заводов"},
+		{"k": "tr_rev", "t": "Билеты транспорта"},
 		{"k": "rev", "t": "Всего доходов"},
 		{"k": "road", "t": "Дороги и мосты"},
 		{"k": "park", "t": "Парки"},
-		{"k": "srv", "t": "Ветряки и клиники"},
+		{"k": "srv", "t": "Ветряки, клиники и транспорт"},
 		{"k": "debt", "t": "Проценты по долгу"},
 		{"k": "upkeep", "t": "Всего расходов"},
 		{"k": "net", "t": "Чистый поток / мес"},
@@ -717,6 +741,8 @@ func _overlay_legend_text(overlay_id: String) -> String:
 			return "Высота и плотность дымки — уровень промышленного смога"
 		Constants.OVERLAYS.SERVICES:
 			return "Золото: свет · Голубой: клиника · Бирюза: оба · Красный: перегрузка"
+		Constants.OVERLAYS.TRANSIT:
+			return "Бирюза: покрытие транспорта · Зелёные/синие круги: автобус / трамвай"
 	return ""
 
 
@@ -729,7 +755,10 @@ func _format_tile_name(tile: Dictionary) -> String:
 		return "Луг"
 	match tile.type:
 		Constants.TILE_TYPE.ROAD:
-			return "Внешняя дорога" if bool(tile.get("outside_connection", false)) else "Дорога"
+			if bool(tile.get("outside_connection", false)):
+				return "Внешняя дорога"
+			var t_idx: int = Transit.get_road_tier(tile)
+			return str((Transit.ROAD_TIERS[t_idx] as Dictionary).label)
 		Constants.TILE_TYPE.BRIDGE:
 			return "Мост"
 		Constants.TILE_TYPE.RESIDENTIAL:
@@ -764,10 +793,14 @@ func _update_inspector(city: Dictionary, state: Dictionary) -> void:
 
 	var lines: Array = []
 	if CityState.is_road_like(t):
-		var pct: int = int(roundf(float(t.traffic) / float(Constants.ROAD_CAPACITY) * 100.0))
+		var cap_r: int = Transit.get_road_capacity(t)
+		var pct: int = int(roundf(float(t.traffic) / float(cap_r) * 100.0))
 		lines.append("Связь с миром: %s" % ("Да" if bool(t.connected) else "НЕТ (тупик)"))
-		lines.append("Загрузка: %d / %d (%d%%)" % [int(t.traffic), Constants.ROAD_CAPACITY, pct])
-		lines.append("Содержание: %s" % ("$3/мес" if t.type == Constants.TILE_TYPE.BRIDGE else "$1/мес"))
+		lines.append("Загрузка: %d / %d (%d%%)" % [int(t.traffic), cap_r, pct])
+		lines.append("Содержание: $%d/мес" % Transit.get_road_upkeep(t))
+		var sk: String = str(t.get("transit_stop", ""))
+		if not sk.is_empty():
+			lines.append("Остановка: %s" % ("Автобус" if sk == "bus" else "Трамвай"))
 	elif t.type != Constants.TILE_TYPE.EMPTY:
 		lines.append("Дорога: %s" % ("Подключена" if bool(t.connected) else "Нет связи с миром!"))
 		if t.type == Constants.TILE_TYPE.RESIDENTIAL:
@@ -796,6 +829,8 @@ func _update_inspector(city: Dictionary, state: Dictionary) -> void:
 				var cl_txt: String = "В радиусе" if bool(t.clinic_covered) else ("Переполнена" if bool(t.clinic_overload) else "Далеко")
 				lines.append("Клиника ✚: %s" % cl_txt)
 		lines.append("Смог: %d · Парк: +%d" % [int(roundf(float(t.pollution))), int(roundf(float(t.park_bonus)))])
+		if bool(t.get("transit_covered", false)):
+			lines.append("Транспорт: да (земля +%d)" % int(roundf(float(t.get("land_value_bonus", 0.0)))))
 	else:
 		lines.append("Смог: %d · Привлекательность: +%d" % [int(roundf(float(t.pollution))), int(roundf(float(t.park_bonus)))])
 	_insp_body.text = "\n".join(lines)
@@ -895,7 +930,15 @@ func refresh(city: Dictionary, state: Dictionary) -> void:
 		tb.button_pressed = (str(t_key) == cur_tool)
 	var tmeta: Dictionary = Constants.TOOL_META.get(cur_tool, {})
 	if not tmeta.is_empty():
-		_tool_hint.text = "%s · ПКМ: орбита · WASD/СКМ: панорама · Колесо: зум · T/H/P/V: слои · M: +1 мес" % str(tmeta.get("description", ""))
+		_tool_hint.text = "%s · ПКМ: орбита · WASD/СКМ: панорама · Колесо: зум · T/H/P/V/B: слои · M: +1 мес" % str(tmeta.get("description", ""))
+	elif cur_tool == "avenue":
+		_tool_hint.text = "Авеню ($30, мост $90, пропуск. 80, $2/мес): можно тянуть линией и улучшать улицы."
+	elif cur_tool == "highway":
+		_tool_hint.text = "Шоссе ($50, мост $130, пропуск. 130, $4/мес): скоростная магистраль с разделителем."
+	elif cur_tool == "bus_stop":
+		_tool_hint.text = "Автобусная остановка ($60, $6/мес, откр. на «Городке» 360 жит.): снижает пробки и смог."
+	elif cur_tool == "tram_stop":
+		_tool_hint.text = "Трамвайная остановка ($120, $12/мес, откр. на «Городе» 700 жит.): максимум пропускной способности."
 
 	# Status toast
 	var smsg: String = str(state.status_msg)
@@ -909,6 +952,7 @@ func refresh(city: Dictionary, state: Dictionary) -> void:
 		(_bud_labels["res"] as Label).text = "$%d" % int(budget.residential_tax)
 		(_bud_labels["com"] as Label).text = "$%d" % int(budget.commercial_tax)
 		(_bud_labels["ind"] as Label).text = "$%d" % int(budget.industrial_tax)
+		(_bud_labels["tr_rev"] as Label).text = "$%d" % int(budget.get("transit_revenue", 0))
 		(_bud_labels["rev"] as Label).text = "$%d" % int(budget.total_revenue)
 		(_bud_labels["road"] as Label).text = "$%d" % int(budget.road_upkeep)
 		(_bud_labels["park"] as Label).text = "$%d" % int(budget.park_upkeep)
