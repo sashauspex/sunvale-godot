@@ -148,6 +148,31 @@ static func seed_starter_hamlet(city: Dictionary) -> void:
 			update_tile_capacity(t)
 
 
+static func seed_story_landing(city: Dictionary) -> void:
+	# Story start (Issue #5): untouched valley + mandatory edge road connection
+	# where settlers' caravan arrives from the outside world. No prebuilt town.
+	var cy: int = int(floor(float(city.height) * 0.5))
+	for x in range(0, 2):
+		var t: Variant = get_tile(city, x, cy)
+		if t != null:
+			if t.terrain == Constants.TERRAIN.WATER:
+				t.type = Constants.TILE_TYPE.BRIDGE
+			else:
+				t.terrain = Constants.TERRAIN.GRASS
+				t.type = Constants.TILE_TYPE.ROAD
+	var edge: Variant = get_tile(city, 0, cy)
+	if edge != null:
+		edge.outside_connection = true
+		city.outside_connection = {"x": 0, "y": cy, "dir": "west"}
+	# Clear a gentle meadow around the western landing & center clearing
+	var cx: int = int(floor(float(city.width) * 0.28))
+	for dy in range(-2, 3):
+		for dx in range(-2, 3):
+			var mt: Variant = get_tile(city, cx + dx, cy + dy)
+			if mt != null and mt.terrain == Constants.TERRAIN.FOREST:
+				mt.terrain = Constants.TERRAIN.GRASS
+
+
 static func get_tool_cost(tile: Variant, tool: String) -> int:
 	if tile == null:
 		return 0

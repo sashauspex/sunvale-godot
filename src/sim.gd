@@ -2,6 +2,7 @@ extends RefCounted
 
 const Constants = preload("res://src/constants.gd")
 const CityState = preload("res://src/city_state.gd")
+const Story = preload("res://src/story.gd")
 
 const DIRS := CityState.DIRS
 const MONTH_NAMES := ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"]
@@ -81,6 +82,25 @@ static func create_city(
 	city_name: String = "Sunvale"
 ) -> Dictionary:
 	var city: Dictionary = CityState.create_city(seed_val, width, height, starter, city_name)
+	recompute_simulation_fields(city)
+	return city
+
+
+static func create_story_city(
+	seed_val: int = 2026,
+	width: int = Constants.GRID_WIDTH,
+	height: int = Constants.GRID_HEIGHT,
+	city_name: String = "Sunvale"
+) -> Dictionary:
+	var city: Dictionary = CityState.create_city(seed_val, width, height, false, city_name)
+	CityState.seed_story_landing(city)
+	# Compensate absence of prebuilt starter hamlet (~$475 assets -> +$500 founding grant)
+	city.funds = Constants.INITIAL_FUNDS + Story.FOUNDING_GRANT
+	city["story"] = Story.init_story_state()
+	city.event_log = [{
+		"tick": 0,
+		"text": "Мандат мэра получен: грант основания +$%d (всего $%d). Проложите дорогу от въезда!" % [Story.FOUNDING_GRANT, int(city.funds)],
+	}]
 	recompute_simulation_fields(city)
 	return city
 
@@ -751,6 +771,7 @@ static func step_simulation(city: Dictionary, rng_fn: Callable = Callable()) -> 
 				event_log.pop_front()
 	city.completed_milestones = completed
 	city.event_log = event_log
+	Story.advance_story_on_tick(city)
 
 	# City events: a choice with consequences every ~6 months
 	if (
@@ -902,6 +923,7 @@ static func serialize_city(city: Dictionary) -> String:
 		"event_count": int(city.get("event_count", 0)),
 		"modifiers": city.get("modifiers", []),
 		"event_log": log_tail,
+		"story": city.get("story", null),
 	}
 	return JSON.stringify(payload)
 
@@ -945,6 +967,10 @@ static func deserialize_city(json_str: String) -> Dictionary:
 
 	var log_raw: Variant = raw.get("event_log", raw.get("eventLog", []))
 	city.event_log = (log_raw as Array).slice(maxi(0, (log_raw as Array).size() - 12)) if log_raw is Array else []
+
+	var story_raw: Variant = raw.get("story", null)
+	if story_raw is Dictionary:
+		city["story"] = story_raw
 
 	var oc_raw: Variant = raw.get("outside_connection", raw.get("outsideConnection", null))
 	if oc_raw is Dictionary:
