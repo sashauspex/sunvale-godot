@@ -106,6 +106,7 @@ func _process(delta: float) -> void:
 	_process_camera_keys(dt)
 
 	renderer.sync_cars(city, dt, bool(state.paused))
+	renderer.sync_people(city, dt, bool(state.paused), time_sec)
 	renderer.update_animations(dt, bool(state.paused), time_sec)
 
 	if _overlay_dirty:
