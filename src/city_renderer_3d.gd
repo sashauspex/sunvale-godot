@@ -1,0 +1,1328 @@
+extends Node3D
+
+const Constants = preload("res://src/constants.gd")
+const MapGen = preload("res://src/map_gen.gd")
+const CityState = preload("res://src/city_state.gd")
+
+const TILE_SIZE: float = 2.0
+
+const GRASS_SHADES := [
+	Color("#56c750"),
+	Color("#4ebe4b"),
+	Color("#62cf55"),
+	Color("#47b547"),
+	Color("#6bd459"),
+	Color("#52c24d"),
+]
+
+const ROOF_COLORS := [
+	Color("#ef4444"), # red
+	Color("#3b82f6"), # blue
+	Color("#8b5cf6"), # purple
+	Color("#14b8a6"), # turquoise
+]
+
+const AWNING_COLORS := [
+	Color("#0ea5e9"),
+	Color("#14b8a6"),
+	Color("#f43f5e"),
+	Color("#6366f1"),
+]
+
+const CAR_PALETTE := [
+	Color("#fff7ed"),
+	Color("#ef4444"),
+	Color("#facc15"),
+	Color("#38bdf8"),
+	Color("#f97316"),
+	Color("#a855f7"),
+	Color("#2dd4bf"),
+]
+
+const FLOWER_COLORS := [
+	Color("#fef08a"),
+	Color("#fda4af"),
+	Color("#fffbeb"),
+	Color("#f9a8d4"),
+]
+
+const GREEN_FOLIAGE := [
+	Color("#16a34a"),
+	Color("#22c55e"),
+	Color("#34c759"),
+]
+
+const PINK_FOLIAGE := [
+	Color("#db2777"),
+	Color("#ec4899"),
+	Color("#f472b6"),
+	Color("#fbcfe8"),
+]
+
+var world_env: WorldEnvironment
+var sun_light: DirectionalLight3D
+var fill_light: DirectionalLight3D
+var camera: Camera3D
+
+var diorama_root: Node3D
+var tiles_root: Node3D
+var cars_root: Node3D
+var cursor_root: Node3D
+
+# Orbit / Pan / Zoom camera rig state
+var camera_target: Vector3 = Vector3(16.0, 0.0, 18.5)
+var cam_yaw: float = deg_to_rad(-28.0)
+var cam_pitch: float = deg_to_rad(36.0)
+var cam_distance: float = 22.0
+
+var _tile_nodes: Array = []
+var _tile_sigs: Array = []
+
+var _turbine_rotors: Array = []
+var _smoke_puffs: Array = []
+var _fountain_jets: Array = []
+var _alert_beacons: Array = []
+
+var cars: Array = []
+var _car_nodes: Array = []
+var _rng := RandomNumberGenerator.new()
+
+# Cached materials
+var _mat_cache: Dictionary = {}
+var _water_mat: ShaderMaterial
+var _win_lit_mat: StandardMaterial3D
+var _win_unlit_mat: StandardMaterial3D
+var _headlight_mat: StandardMaterial3D
+var _smoke_mat: StandardMaterial3D
+var _cursor_mat: StandardMaterial3D
+var _preview_ok_mat: StandardMaterial3D
+var _preview_bad_mat: StandardMaterial3D
+var _radius_mat: StandardMaterial3D
+
+
+func _init() -> void:
+	_rng.randomize()
+
+
+func _ready() -> void:
+	_init_shared_materials()
+	_setup_environment_and_lights()
+	_setup_camera()
+
+	diorama_root = Node3D.new()
+	diorama_root.name = "DioramaRoot"
+	add_child(diorama_root)
+
+	tiles_root = Node3D.new()
+	tiles_root.name = "TilesRoot"
+	add_child(tiles_root)
+
+	cars_root = Node3D.new()
+	cars_root.name = "CarsRoot"
+	add_child(cars_root)
+
+	cursor_root = Node3D.new()
+	cursor_root.name = "CursorRoot"
+	add_child(cursor_root)
+
+	_apply_camera_transform()
+
+
+static func tile_hash(x: int, y: int, salt: int = 0) -> int:
+	var h: int = MapGen.Mulberry32._s32((x + 11) * 374761393 + (y + 17) * 668265263 + (salt + 1) * 2147483647)
+	h = MapGen.Mulberry32._imul(h ^ (MapGen.Mulberry32._u32(h) >> 13), 1274126177)
+	return MapGen.Mulberry32._u32(h ^ (MapGen.Mulberry32._u32(h) >> 16))
+
+
+func _get_mat(key: String, color: Color, roughness: float = 0.78, metallic: float = 0.0) -> StandardMaterial3D:
+	if _mat_cache.has(key):
+		return _mat_cache[key]
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.roughness = roughness
+	mat.metallic = metallic
+	_mat_cache[key] = mat
+	return mat
+
+
+func _init_shared_materials() -> void:
+	_win_lit_mat = StandardMaterial3D.new()
+	_win_lit_mat.albedo_color = Color("#fde047")
+	_win_lit_mat.roughness = 0.25
+	_win_lit_mat.emission_enabled = true
+	_win_lit_mat.emission = Color("#fbbf24")
+	_win_lit_mat.emission_energy_multiplier = 1.65
+
+	_win_unlit_mat = StandardMaterial3D.new()
+	_win_unlit_mat.albedo_color = Color("#334155")
+	_win_unlit_mat.roughness = 0.55
+
+	_headlight_mat = StandardMaterial3D.new()
+	_headlight_mat.albedo_color = Color("#fef9c3")
+	_headlight_mat.emission_enabled = true
+	_headlight_mat.emission = Color("#fde68a")
+	_headlight_mat.emission_energy_multiplier = 1.8
+
+	_smoke_mat = StandardMaterial3D.new()
+	_smoke_mat.albedo_color = Color(0.95, 0.84, 0.78, 0.65)
+	_smoke_mat.roughness = 1.0
+	_smoke_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+	_cursor_mat = StandardMaterial3D.new()
+	_cursor_mat.albedo_color = Color(1.0, 0.97, 0.82, 0.85)
+	_cursor_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_cursor_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+	_preview_ok_mat = StandardMaterial3D.new()
+	_preview_ok_mat.albedo_color = Color(0.29, 0.87, 0.50, 0.42)
+	_preview_ok_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_preview_ok_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+	_preview_bad_mat = StandardMaterial3D.new()
+	_preview_bad_mat.albedo_color = Color(0.97, 0.32, 0.32, 0.45)
+	_preview_bad_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_preview_bad_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+	_radius_mat = StandardMaterial3D.new()
+	_radius_mat.albedo_color = Color(0.38, 0.88, 0.98, 0.65)
+	_radius_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_radius_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+	var shader := Shader.new()
+	shader.code = """
+shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back;
+
+varying vec3 v_world_pos;
+
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+
+void fragment() {
+	float w1 = sin(v_world_pos.x * 3.0 + v_world_pos.z * 1.3 + TIME * 1.8);
+	float w2 = cos(v_world_pos.z * 2.4 - v_world_pos.x * 1.6 + TIME * 1.3);
+	float wave = 0.5 + 0.5 * (w1 * 0.6 + w2 * 0.4);
+	vec3 deep_col = vec3(0.06, 0.72, 0.78);
+	vec3 bright_col = vec3(0.18, 0.90, 0.89);
+	vec3 col = mix(deep_col, bright_col, wave);
+	float glint = smoothstep(0.88, 0.99, wave);
+	col = mix(col, vec3(1.0, 0.92, 0.72), glint * 0.55);
+	ALBEDO = col;
+	ROUGHNESS = 0.14;
+	SPECULAR = 0.75;
+}
+"""
+	_water_mat = ShaderMaterial.new()
+	_water_mat.shader = shader
+
+
+func _setup_environment_and_lights() -> void:
+	var proc_sky := ProceduralSkyMaterial.new()
+	proc_sky.sky_top_color = Color("#7e4a7d")
+	proc_sky.sky_horizon_color = Color("#fb923c")
+	proc_sky.sky_curve = 0.20
+	proc_sky.ground_bottom_color = Color("#4a2545")
+	proc_sky.ground_horizon_color = Color("#f48c7f")
+	proc_sky.ground_curve = 0.16
+	proc_sky.sun_angle_max = 32.0
+	proc_sky.sun_curve = 0.12
+
+	var sky := Sky.new()
+	sky.sky_material = proc_sky
+
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_color = Color("#ffd9b8")
+	env.ambient_light_sky_contribution = 0.65
+	env.ambient_light_energy = 0.62
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.fog_enabled = true
+	env.fog_light_color = Color("#f8a878")
+	env.fog_density = 0.0022
+	env.fog_sky_affect = 0.20
+
+	world_env = WorldEnvironment.new()
+	world_env.name = "WorldEnvironment"
+	world_env.environment = env
+	add_child(world_env)
+
+	# Warm golden sunset sun shining from upper-left (-X, +Y, -Z) toward (+X, -Y, +Z)
+	sun_light = DirectionalLight3D.new()
+	sun_light.name = "SunsetSun"
+	sun_light.light_color = Color("#ffd188")
+	sun_light.light_energy = 1.48
+	sun_light.shadow_enabled = true
+	sun_light.shadow_bias = 0.03
+	sun_light.shadow_normal_bias = 0.04
+	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun_light.directional_shadow_max_distance = 115.0
+	sun_light.transform.basis = Basis.looking_at(Vector3(0.66, -0.46, 0.59).normalized(), Vector3.UP)
+	add_child(sun_light)
+
+	# Soft lavender-rose twilight fill light from opposite side
+	fill_light = DirectionalLight3D.new()
+	fill_light.name = "TwilightFill"
+	fill_light.light_color = Color("#c4a7ff")
+	fill_light.light_energy = 0.34
+	fill_light.shadow_enabled = false
+	fill_light.transform.basis = Basis.looking_at(Vector3(-0.6, -0.7, -0.4).normalized(), Vector3.UP)
+	add_child(fill_light)
+
+
+func _setup_camera() -> void:
+	camera = Camera3D.new()
+	camera.name = "CityCamera"
+	camera.fov = 42.0
+	camera.near = 0.25
+	camera.far = 280.0
+	camera.current = true
+	add_child(camera)
+
+
+func _apply_camera_transform() -> void:
+	if camera == null:
+		return
+	var cos_p: float = cos(cam_pitch)
+	var sin_p: float = sin(cam_pitch)
+	var offset := Vector3(
+		sin(cam_yaw) * cos_p * cam_distance,
+		sin_p * cam_distance,
+		cos(cam_yaw) * cos_p * cam_distance
+	)
+	camera.position = camera_target + offset
+	camera.transform.basis = Basis.looking_at((camera_target - camera.position).normalized(), Vector3.UP)
+
+
+func focus_starter_city(city: Dictionary) -> void:
+	var cx: float = floor(float(city.width) * 0.28)
+	var cy: float = floor(float(city.height) * 0.5)
+	camera_target = Vector3((cx + 1.5) * TILE_SIZE, 0.0, (cy + 0.3) * TILE_SIZE)
+	cam_yaw = deg_to_rad(-28.0)
+	cam_pitch = deg_to_rad(36.0)
+	cam_distance = 22.0
+	_apply_camera_transform()
+
+
+func fit_to_city(city: Dictionary) -> void:
+	var world_w: float = float(city.width) * TILE_SIZE
+	var world_h: float = float(city.height) * TILE_SIZE
+	camera_target = Vector3(world_w * 0.5, 0.0, world_h * 0.5)
+	cam_yaw = deg_to_rad(-18.0)
+	cam_pitch = deg_to_rad(48.0)
+	cam_distance = 48.0
+	_apply_camera_transform()
+
+
+func orbit_by(delta_px: Vector2) -> void:
+	cam_yaw -= delta_px.x * 0.0065
+	cam_pitch = clampf(cam_pitch + delta_px.y * 0.0055, deg_to_rad(18.0), deg_to_rad(78.0))
+	_apply_camera_transform()
+
+
+func pan_by(delta_px: Vector2, city: Dictionary) -> void:
+	var forward := Vector3(-sin(cam_yaw), 0.0, -cos(cam_yaw)).normalized()
+	var right := Vector3(cos(cam_yaw), 0.0, -sin(cam_yaw)).normalized()
+	var speed: float = cam_distance * 0.0018
+	camera_target -= right * delta_px.x * speed
+	camera_target += forward * delta_px.y * speed
+	_clamp_camera_target(city)
+	_apply_camera_transform()
+
+
+func pan_world(move_input: Vector2, dt: float, city: Dictionary) -> void:
+	if move_input.length_squared() <= 0.0001:
+		return
+	var forward := Vector3(-sin(cam_yaw), 0.0, -cos(cam_yaw)).normalized()
+	var right := Vector3(cos(cam_yaw), 0.0, -sin(cam_yaw)).normalized()
+	var speed: float = cam_distance * 0.72
+	camera_target += (right * move_input.x + forward * move_input.y) * speed * dt
+	_clamp_camera_target(city)
+	_apply_camera_transform()
+
+
+func _clamp_camera_target(city: Dictionary) -> void:
+	var max_x: float = float(city.width) * TILE_SIZE + 4.0
+	var max_z: float = float(city.height) * TILE_SIZE + 4.0
+	camera_target.x = clampf(camera_target.x, -4.0, max_x)
+	camera_target.z = clampf(camera_target.z, -4.0, max_z)
+	camera_target.y = 0.0
+
+
+func zoom_by(factor: float) -> void:
+	cam_distance = clampf(cam_distance * factor, 9.5, 76.0)
+	_apply_camera_transform()
+
+
+func screen_to_tile(screen_pos: Vector2) -> Vector2i:
+	if camera == null:
+		return Vector2i(-1, -1)
+	var ray_origin: Vector3 = camera.project_ray_origin(screen_pos)
+	var ray_dir: Vector3 = camera.project_ray_normal(screen_pos)
+	var hit: Variant = Plane(Vector3.UP, 0.0).intersects_ray(ray_origin, ray_dir)
+	if hit == null or not (hit is Vector3):
+		return Vector2i(-1, -1)
+	var hp: Vector3 = hit
+	return Vector2i(int(floor(hp.x / TILE_SIZE)), int(floor(hp.z / TILE_SIZE)))
+
+
+func rebuild_city(city: Dictionary) -> void:
+	for c in diorama_root.get_children():
+		c.queue_free()
+	for c in tiles_root.get_children():
+		c.queue_free()
+	for c in cars_root.get_children():
+		c.queue_free()
+	cars.clear()
+	_car_nodes.clear()
+
+	_turbine_rotors.clear()
+	_smoke_puffs.clear()
+	_fountain_jets.clear()
+	_alert_beacons.clear()
+
+	_build_diorama_base(city)
+
+	var w: int = int(city.width)
+	var h: int = int(city.height)
+	_tile_nodes.clear()
+	_tile_sigs.clear()
+	for y in range(h):
+		var row_nodes: Array = []
+		var row_sigs: Array = []
+		for x in range(w):
+			row_nodes.append(null)
+			row_sigs.append("")
+		_tile_nodes.append(row_nodes)
+		_tile_sigs.append(row_sigs)
+
+	sync_city_tiles(city)
+
+
+func _build_diorama_base(city: Dictionary) -> void:
+	var world_w: float = float(city.width) * TILE_SIZE
+	var world_h: float = float(city.height) * TILE_SIZE
+
+	# Warm earth diorama plinth beneath the 24x18 map
+	var plinth := MeshInstance3D.new()
+	var plinth_mesh := BoxMesh.new()
+	plinth_mesh.size = Vector3(world_w + 0.8, 1.8, world_h + 0.8)
+	plinth.mesh = plinth_mesh
+	plinth.material_override = _get_mat("plinth_earth", Color("#7c4d3e"), 0.88)
+	plinth.position = Vector3(world_w * 0.5, -1.10, world_h * 0.5)
+	diorama_root.add_child(plinth)
+
+	# Sandstone trim collar around top of plinth
+	var collar := MeshInstance3D.new()
+	var collar_mesh := BoxMesh.new()
+	collar_mesh.size = Vector3(world_w + 1.0, 0.16, world_h + 1.0)
+	collar.mesh = collar_mesh
+	collar.material_override = _get_mat("plinth_collar", Color("#d8b994"), 0.78)
+	collar.position = Vector3(world_w * 0.5, -0.26, world_h * 0.5)
+	diorama_root.add_child(collar)
+
+	# Distant sunset horizon backdrop plane below diorama
+	var sea_plane := MeshInstance3D.new()
+	var sea_mesh := PlaneMesh.new()
+	sea_mesh.size = Vector2(360.0, 360.0)
+	sea_plane.mesh = sea_mesh
+	sea_plane.material_override = _get_mat("horizon_mist", Color("#a26776"), 0.95)
+	sea_plane.position = Vector3(world_w * 0.5, -2.02, world_h * 0.5)
+	diorama_root.add_child(sea_plane)
+
+
+func _compute_tile_sig(city: Dictionary, x: int, y: int) -> String:
+	var tile: Dictionary = city.grid[y][x]
+	var road_mask: int = 0
+	var water_mask: int = 0
+	for i in range(4):
+		var d: Vector2i = CityState.DIRS[i]
+		var nb: Variant = CityState.get_tile(city, x + d.x, y + d.y)
+		if CityState.is_road_like(nb):
+			road_mask |= (1 << i)
+		if nb != null and nb.terrain == Constants.TERRAIN.WATER:
+			water_mask |= (1 << i)
+	return "%s|%s|%d|%d|%s|%s|%s|%d|%d" % [
+		str(tile.terrain),
+		str(tile.type),
+		int(tile.level),
+		int(tile.variant),
+		"1" if bool(tile.powered) else "0",
+		"1" if bool(tile.connected) else "0",
+		"1" if bool(tile.service_overloaded) else "0",
+		road_mask,
+		water_mask,
+	]
+
+
+func sync_city_tiles(city: Dictionary) -> void:
+	var w: int = int(city.width)
+	var h: int = int(city.height)
+	var rebuilt_any := false
+
+	for y in range(h):
+		for x in range(w):
+			var sig := _compute_tile_sig(city, x, y)
+			if sig != str(_tile_sigs[y][x]):
+				_tile_sigs[y][x] = sig
+				if _tile_nodes[y][x] != null:
+					(_tile_nodes[y][x] as Node3D).queue_free()
+				var node := _build_tile_node(city, x, y)
+				tiles_root.add_child(node)
+				_tile_nodes[y][x] = node
+				rebuilt_any = true
+
+	if rebuilt_any:
+		_refresh_animated_refs()
+
+
+func _refresh_animated_refs() -> void:
+	_turbine_rotors.clear()
+	_smoke_puffs.clear()
+	_fountain_jets.clear()
+	_alert_beacons.clear()
+	for row in _tile_nodes:
+		for node in row:
+			if node == null or not is_instance_valid(node):
+				continue
+			_collect_animated_from_node(node)
+
+
+func _collect_animated_from_node(node: Node) -> void:
+	if node.has_meta("anim_kind"):
+		var kind: String = str(node.get_meta("anim_kind"))
+		if kind == "rotor":
+			_turbine_rotors.append({
+				"node": node,
+				"speed": float(node.get_meta("rotor_speed", 2.0)),
+				"phase": float(node.get_meta("rotor_phase", 0.0)),
+			})
+		elif kind == "smoke":
+			_smoke_puffs.append({
+				"node": node,
+				"origin": node.position,
+				"phase": float(node.get_meta("smoke_phase", 0.0)),
+			})
+		elif kind == "fountain":
+			_fountain_jets.append({
+				"node": node,
+				"base_y": node.position.y,
+				"phase": float(node.get_meta("jet_phase", 0.0)),
+			})
+		elif kind == "alert":
+			_alert_beacons.append({
+				"node": node,
+				"base_y": node.position.y,
+				"phase": float(node.get_meta("alert_phase", 0.0)),
+			})
+	for child in node.get_children():
+		_collect_animated_from_node(child)
+
+
+func _add_box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot_y: float = 0.0) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.position = pos
+	if absf(rot_y) > 0.0001:
+		mi.rotation.y = rot_y
+	parent.add_child(mi)
+	return mi
+
+
+func _add_cyl(parent: Node3D, top_r: float, bot_r: float, h: float, pos: Vector3, mat: Material, segs: int = 12) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = top_r
+	mesh.bottom_radius = bot_r
+	mesh.height = h
+	mesh.radial_segments = segs
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.position = pos
+	parent.add_child(mi)
+	return mi
+
+
+func _add_sphere(parent: Node3D, r: float, pos: Vector3, mat: Material, scale_vec: Vector3 = Vector3.ONE) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var mesh := SphereMesh.new()
+	mesh.radius = r
+	mesh.height = r * 2.0
+	mesh.radial_segments = 12
+	mesh.rings = 8
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.position = pos
+	mi.scale = scale_vec
+	parent.add_child(mi)
+	return mi
+
+
+func _add_prism_roof(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot_y: float = 0.0) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var mesh := PrismMesh.new()
+	mesh.left_to_right = 0.5
+	mesh.size = size
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.position = pos
+	if absf(rot_y) > 0.0001:
+		mi.rotation.y = rot_y
+	parent.add_child(mi)
+	return mi
+
+
+func _build_tile_node(city: Dictionary, x: int, y: int) -> Node3D:
+	var tile: Dictionary = city.grid[y][x]
+	var root := Node3D.new()
+	root.position = Vector3((float(x) + 0.5) * TILE_SIZE, 0.0, (float(y) + 0.5) * TILE_SIZE)
+
+	# 1. Ground or Water base
+	if tile.terrain == Constants.TERRAIN.WATER:
+		_build_water_tile(city, root, x, y)
+	else:
+		_build_grass_tile(city, root, tile, x, y)
+
+	# 2. Structures / Forest
+	if tile.type == Constants.TILE_TYPE.ROAD or tile.type == Constants.TILE_TYPE.BRIDGE:
+		_build_road_or_bridge(city, root, tile, x, y)
+	elif tile.type == Constants.TILE_TYPE.RESIDENTIAL:
+		_build_residential(root, tile)
+	elif tile.type == Constants.TILE_TYPE.COMMERCIAL:
+		_build_commercial(root, tile)
+	elif tile.type == Constants.TILE_TYPE.INDUSTRIAL:
+		_build_industrial(root, tile)
+	elif tile.type == Constants.TILE_TYPE.PARK:
+		_build_park(root, tile)
+	elif tile.type == Constants.TILE_TYPE.POWER:
+		_build_power(root, tile)
+	elif tile.type == Constants.TILE_TYPE.CLINIC:
+		_build_clinic(root, tile)
+	elif tile.terrain == Constants.TERRAIN.FOREST:
+		_build_forest(root, x, y, int(tile.variant))
+
+	# 3. Unpowered / disconnected indicator beacon above active zones
+	if (
+		tile.type == Constants.TILE_TYPE.RESIDENTIAL
+		or tile.type == Constants.TILE_TYPE.COMMERCIAL
+		or tile.type == Constants.TILE_TYPE.INDUSTRIAL
+	) and int(tile.level) >= 1 and not bool(tile.powered):
+		var alert_mat := _get_mat("alert_unpowered", Color("#facc15"), 0.3)
+		var alert := _add_box(root, Vector3(0.16, 0.16, 0.16), Vector3(0.0, 1.55, 0.0), alert_mat, deg_to_rad(45.0))
+		alert.rotation.x = deg_to_rad(35.0)
+		alert.set_meta("anim_kind", "alert")
+		alert.set_meta("alert_phase", float(x * 3 + y * 5) * 0.4)
+
+	return root
+
+
+func _build_grass_tile(city: Dictionary, root: Node3D, tile: Dictionary, x: int, y: int) -> void:
+	var idx: int = tile_hash(x, y, 2) % GRASS_SHADES.size()
+	var grass_mat := _get_mat("grass_%d" % idx, GRASS_SHADES[idx], 0.88)
+	_add_box(root, Vector3(TILE_SIZE, 0.20, TILE_SIZE), Vector3(0.0, -0.10, 0.0), grass_mat)
+
+	# Sandy bank trim along edges bordering water
+	var sand_mat := _get_mat("sand_bank", Color("#ebd2a0"), 0.85)
+	var edge_offsets := [
+		Vector3(0.0, 0.012, -TILE_SIZE * 0.5 + 0.12), # N
+		Vector3(TILE_SIZE * 0.5 - 0.12, 0.012, 0.0),  # E
+		Vector3(0.0, 0.012, TILE_SIZE * 0.5 - 0.12),  # S
+		Vector3(-TILE_SIZE * 0.5 + 0.12, 0.012, 0.0), # W
+	]
+	var edge_sizes := [
+		Vector3(TILE_SIZE, 0.024, 0.24),
+		Vector3(0.24, 0.024, TILE_SIZE),
+		Vector3(TILE_SIZE, 0.024, 0.24),
+		Vector3(0.24, 0.024, TILE_SIZE),
+	]
+	for i in range(4):
+		var d: Vector2i = CityState.DIRS[i]
+		var nb: Variant = CityState.get_tile(city, x + d.x, y + d.y)
+		if nb != null and nb.terrain == Constants.TERRAIN.WATER:
+			_add_box(root, edge_sizes[i], edge_offsets[i], sand_mat)
+
+	# Subtle wildflowers & grass tufts on empty grass tiles
+	if tile.type == Constants.TILE_TYPE.EMPTY and tile.terrain == Constants.TERRAIN.GRASS:
+		var h0: int = tile_hash(x, y, 9)
+		if h0 % 3 != 0:
+			var count: int = 2 + (h0 % 3)
+			for i in range(count):
+				var hi: int = tile_hash(x, y, 20 + i)
+				var fx: float = (float(hi % 100) / 100.0 - 0.5) * 1.4
+				var fz: float = (float((hi >> 8) % 100) / 100.0 - 0.5) * 1.4
+				var fcol: Color = FLOWER_COLORS[hi % FLOWER_COLORS.size()]
+				var fmat := _get_mat("flower_%d" % (hi % FLOWER_COLORS.size()), fcol, 0.7)
+				_add_sphere(root, 0.055, Vector3(fx, 0.04, fz), fmat, Vector3(1.0, 0.75, 1.0))
+
+
+func _build_water_tile(city: Dictionary, root: Node3D, x: int, y: int) -> void:
+	# Riverbed
+	var bed_mat := _get_mat("riverbed", Color("#127b88"), 0.92)
+	_add_box(root, Vector3(TILE_SIZE, 0.14, TILE_SIZE), Vector3(0.0, -0.42, 0.0), bed_mat)
+
+	# Animated turquoise water surface
+	var water := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(TILE_SIZE, TILE_SIZE)
+	water.mesh = plane
+	water.material_override = _water_mat
+	water.position = Vector3(0.0, -0.14, 0.0)
+	root.add_child(water)
+
+	# Wet sand shelves along land borders
+	var wet_sand_mat := _get_mat("wet_sand", Color("#dfc18a"), 0.78)
+	var bank_offsets := [
+		Vector3(0.0, -0.09, -TILE_SIZE * 0.5 + 0.11),
+		Vector3(TILE_SIZE * 0.5 - 0.11, -0.09, 0.0),
+		Vector3(0.0, -0.09, TILE_SIZE * 0.5 - 0.11),
+		Vector3(-TILE_SIZE * 0.5 + 0.11, -0.09, 0.0),
+	]
+	var bank_sizes := [
+		Vector3(TILE_SIZE, 0.16, 0.22),
+		Vector3(0.22, 0.16, TILE_SIZE),
+		Vector3(TILE_SIZE, 0.16, 0.22),
+		Vector3(0.22, 0.16, TILE_SIZE),
+	]
+	for i in range(4):
+		var d: Vector2i = CityState.DIRS[i]
+		var nb: Variant = CityState.get_tile(city, x + d.x, y + d.y)
+		if nb != null and nb.terrain != Constants.TERRAIN.WATER:
+			_add_box(root, bank_sizes[i], bank_offsets[i], wet_sand_mat)
+
+
+func _build_tree(root: Node3D, pos: Vector3, scale_f: float, pink: bool, shade_idx: int) -> void:
+	var trunk_mat := _get_mat("tree_trunk", Color("#7c4a2d"), 0.9)
+	_add_cyl(root, 0.055 * scale_f, 0.085 * scale_f, 0.44 * scale_f, pos + Vector3(0.0, 0.22 * scale_f, 0.0), trunk_mat, 8)
+
+	var c_main: Color
+	var c_hi: Color
+	if pink:
+		c_main = PINK_FOLIAGE[shade_idx % 3]
+		c_hi = PINK_FOLIAGE[3]
+	else:
+		c_main = GREEN_FOLIAGE[shade_idx % GREEN_FOLIAGE.size()]
+		c_hi = GREEN_FOLIAGE[2]
+
+	var mat_main := _get_mat("fol_%s_%d" % ["p" if pink else "g", shade_idx % 3], c_main, 0.82)
+	var mat_hi := _get_mat("fol_hi_%s" % ["p" if pink else "g"], c_hi, 0.8)
+
+	_add_sphere(root, 0.30 * scale_f, pos + Vector3(0.0, 0.56 * scale_f, 0.0), mat_main, Vector3(1.05, 0.88, 1.05))
+	_add_sphere(root, 0.21 * scale_f, pos + Vector3(-0.15 * scale_f, 0.50 * scale_f, 0.10 * scale_f), mat_main)
+	_add_sphere(root, 0.20 * scale_f, pos + Vector3(0.14 * scale_f, 0.52 * scale_f, -0.09 * scale_f), mat_hi)
+	_add_sphere(root, 0.17 * scale_f, pos + Vector3(-0.04 * scale_f, 0.72 * scale_f, -0.02 * scale_f), mat_hi)
+
+
+func _build_forest(root: Node3D, x: int, y: int, variant: int) -> void:
+	var h0: int = tile_hash(x, y, variant + 17)
+	var count: int = 2 + (h0 % 2)
+	var slots := [
+		Vector3(-0.46, 0.0, -0.42),
+		Vector3(0.42, 0.0, -0.25),
+		Vector3(-0.08, 0.0, 0.44),
+	]
+	for i in range(count):
+		var hi: int = tile_hash(x, y, 40 + i)
+		var pos: Vector3 = slots[i] + Vector3(
+			(float(hi % 20) / 20.0 - 0.5) * 0.22,
+			0.0,
+			(float((hi >> 5) % 20) / 20.0 - 0.5) * 0.22
+		)
+		var is_pink: bool = (hi % 10) < 4 # ~40% pink sakura trees in forest groves
+		var sc: float = 0.85 + float(hi % 30) * 0.01
+		_build_tree(root, pos, sc, is_pink, hi)
+
+
+func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: int, y: int) -> void:
+	var n: bool = CityState.is_road_like(CityState.get_tile(city, x, y - 1))
+	var e: bool = CityState.is_road_like(CityState.get_tile(city, x + 1, y))
+	var s: bool = CityState.is_road_like(CityState.get_tile(city, x, y + 1))
+	var w: bool = CityState.is_road_like(CityState.get_tile(city, x - 1, y))
+
+	var is_bridge: bool = tile.type == Constants.TILE_TYPE.BRIDGE
+	var base_y: float = 0.16 if is_bridge else 0.0
+	var road_w: float = 1.06
+	var curb_w: float = 1.26
+
+	var curb_mat := _get_mat("bridge_deck" if is_bridge else "road_curb", Color("#d6b489") if is_bridge else Color("#e7dbc6"), 0.82)
+	var asphalt_mat := _get_mat("asphalt_bridge" if is_bridge else "asphalt", Color("#4c5368") if is_bridge else Color("#3d4456"), 0.78)
+	var stripe_mat := _get_mat("road_stripe", Color("#fde68a"), 0.6)
+
+	if is_bridge:
+		# Support piers into water
+		var pier_mat := _get_mat("bridge_pier", Color("#b89b72"), 0.85)
+		_add_box(root, Vector3(0.28, 0.56, 0.28), Vector3(-0.55, -0.14, -0.55), pier_mat)
+		_add_box(root, Vector3(0.28, 0.56, 0.28), Vector3(0.55, -0.14, 0.55), pier_mat)
+		_add_box(root, Vector3(TILE_SIZE - 0.12, 0.10, TILE_SIZE - 0.12), Vector3(0.0, base_y - 0.02, 0.0), curb_mat)
+	else:
+		_add_box(root, Vector3(curb_w, 0.04, curb_w), Vector3(0.0, 0.02, 0.0), curb_mat)
+		if n:
+			_add_box(root, Vector3(curb_w, 0.04, 1.0), Vector3(0.0, 0.02, -0.5), curb_mat)
+		if s:
+			_add_box(root, Vector3(curb_w, 0.04, 1.0), Vector3(0.0, 0.02, 0.5), curb_mat)
+		if w:
+			_add_box(root, Vector3(1.0, 0.04, curb_w), Vector3(-0.5, 0.02, 0.0), curb_mat)
+		if e:
+			_add_box(root, Vector3(1.0, 0.04, curb_w), Vector3(0.5, 0.02, 0.0), curb_mat)
+
+	# Asphalt surface
+	_add_box(root, Vector3(road_w, 0.06, road_w), Vector3(0.0, base_y + 0.03, 0.0), asphalt_mat)
+	if n:
+		_add_box(root, Vector3(road_w, 0.06, 1.0), Vector3(0.0, base_y + 0.03, -0.5), asphalt_mat)
+		_add_box(root, Vector3(0.08, 0.015, 0.36), Vector3(0.0, base_y + 0.065, -0.65), stripe_mat)
+	if s:
+		_add_box(root, Vector3(road_w, 0.06, 1.0), Vector3(0.0, base_y + 0.03, 0.5), asphalt_mat)
+		_add_box(root, Vector3(0.08, 0.015, 0.36), Vector3(0.0, base_y + 0.065, 0.65), stripe_mat)
+	if w:
+		_add_box(root, Vector3(1.0, 0.06, road_w), Vector3(-0.5, base_y + 0.03, 0.0), asphalt_mat)
+		_add_box(root, Vector3(0.36, 0.015, 0.08), Vector3(-0.65, base_y + 0.065, 0.0), stripe_mat)
+	if e:
+		_add_box(root, Vector3(1.0, 0.06, road_w), Vector3(0.5, base_y + 0.03, 0.0), asphalt_mat)
+		_add_box(root, Vector3(0.36, 0.015, 0.08), Vector3(0.65, base_y + 0.065, 0.0), stripe_mat)
+	if not n and not s and not w and not e:
+		_add_box(root, Vector3(0.32, 0.015, 0.08), Vector3(0.0, base_y + 0.065, 0.0), stripe_mat)
+
+	# Bridge railings
+	if is_bridge:
+		var rail_mat := _get_mat("bridge_rail", Color("#fff5e2"), 0.6)
+		if not n:
+			_add_box(root, Vector3(TILE_SIZE - 0.16, 0.18, 0.07), Vector3(0.0, base_y + 0.12, -road_w * 0.5 - 0.08), rail_mat)
+		if not s:
+			_add_box(root, Vector3(TILE_SIZE - 0.16, 0.18, 0.07), Vector3(0.0, base_y + 0.12, road_w * 0.5 + 0.08), rail_mat)
+		if not w and (n or s):
+			_add_box(root, Vector3(0.07, 0.18, TILE_SIZE - 0.16), Vector3(-road_w * 0.5 - 0.08, base_y + 0.12, 0.0), rail_mat)
+		if not e and (n or s):
+			_add_box(root, Vector3(0.07, 0.18, TILE_SIZE - 0.16), Vector3(road_w * 0.5 + 0.08, base_y + 0.12, 0.0), rail_mat)
+
+
+func _build_zone_plot_frame(root: Node3D, color: Color, key: String) -> void:
+	var frame_mat := _get_mat("zone_frame_" + key, color, 0.6)
+	var half: float = 0.78
+	var bar_len: float = 1.62
+	_add_box(root, Vector3(bar_len, 0.04, 0.06), Vector3(0.0, 0.02, -half), frame_mat)
+	_add_box(root, Vector3(bar_len, 0.04, 0.06), Vector3(0.0, 0.02, half), frame_mat)
+	_add_box(root, Vector3(0.06, 0.04, bar_len), Vector3(-half, 0.02, 0.0), frame_mat)
+	_add_box(root, Vector3(0.06, 0.04, bar_len), Vector3(half, 0.02, 0.0), frame_mat)
+	for sx in [-half, half]:
+		for sz in [-half, half]:
+			_add_box(root, Vector3(0.09, 0.16, 0.09), Vector3(sx, 0.08, sz), frame_mat)
+
+
+func _build_house(root: Node3D, pos: Vector3, footprint: Vector2, wall_h: float, roof_h: float, roof_idx: int, powered: bool, rot_y: float = 0.0) -> void:
+	var house := Node3D.new()
+	house.position = pos
+	house.rotation.y = rot_y
+	root.add_child(house)
+
+	var wall_mat := _get_mat("house_wall", Color("#fff6e6"), 0.8)
+	var roof_mat := _get_mat("roof_%d" % roof_idx, ROOF_COLORS[roof_idx % ROOF_COLORS.size()], 0.62)
+	var chimney_mat := _get_mat("chimney", Color("#7c2d12"), 0.88)
+	var win_mat := _win_lit_mat if powered else _win_unlit_mat
+
+	# Walls
+	_add_box(house, Vector3(footprint.x, wall_h, footprint.y), Vector3(0.0, wall_h * 0.5, 0.0), wall_mat)
+
+	# Pitched gable roof
+	_add_prism_roof(
+		house,
+		Vector3(footprint.x + 0.14, roof_h, footprint.y + 0.14),
+		Vector3(0.0, wall_h + roof_h * 0.5 - 0.02, 0.0),
+		roof_mat
+	)
+
+	# Chimney
+	_add_box(house, Vector3(0.11, roof_h * 0.85, 0.11), Vector3(footprint.x * 0.28, wall_h + roof_h * 0.48, -footprint.y * 0.22), chimney_mat)
+
+	# Glowing windows on front (+Z) and back (-Z) and sides
+	var win_w: float = 0.14
+	var win_h: float = minf(0.18, wall_h * 0.48)
+	var win_y: float = wall_h * 0.52
+	var cols: int = 2 if footprint.x < 0.95 else 3
+	for c in range(cols):
+		var wx: float = ((float(c) + 0.5) / float(cols) - 0.5) * (footprint.x * 0.72)
+		_add_box(house, Vector3(win_w, win_h, 0.03), Vector3(wx, win_y, footprint.y * 0.5 + 0.012), win_mat)
+		_add_box(house, Vector3(win_w, win_h, 0.03), Vector3(wx, win_y, -footprint.y * 0.5 - 0.012), win_mat)
+	# Side windows
+	_add_box(house, Vector3(0.03, win_h, win_w), Vector3(footprint.x * 0.5 + 0.012, win_y, 0.0), win_mat)
+	_add_box(house, Vector3(0.03, win_h, win_w), Vector3(-footprint.x * 0.5 - 0.012, win_y, 0.0), win_mat)
+
+
+func _build_residential(root: Node3D, tile: Dictionary) -> void:
+	var level: int = int(tile.level)
+	if level == 0:
+		_build_zone_plot_frame(root, Color("#22c55e"), "r")
+		return
+
+	var powered: bool = bool(tile.powered)
+	var h0: int = tile_hash(int(tile.x), int(tile.y), int(tile.variant))
+	var r1: int = h0 % ROOF_COLORS.size()
+	var r2: int = (h0 + 1 + (h0 % 2)) % ROOF_COLORS.size()
+	var r3: int = (h0 + 2) % ROOF_COLORS.size()
+
+	# Warm stone front path + garden bush
+	var path_mat := _get_mat("sand_path", Color("#f3e5cc"), 0.85)
+	_add_box(root, Vector3(0.24, 0.02, 0.45), Vector3(0.0, 0.01, 0.68), path_mat)
+	var bush_mat := _get_mat("fol_g_1", GREEN_FOLIAGE[1], 0.82)
+	_add_sphere(root, 0.13, Vector3(-0.62, 0.11, 0.62), bush_mat)
+
+	if level == 1:
+		_build_house(root, Vector3(-0.42, 0.0, -0.34), Vector2(0.74, 0.68), 0.42, 0.34, r1, powered, 0.0)
+		_build_house(root, Vector3(0.42, 0.0, 0.32), Vector2(0.74, 0.68), 0.44, 0.34, r2, powered, deg_to_rad(90.0))
+	elif level == 2:
+		_build_house(root, Vector3(-0.44, 0.0, -0.40), Vector2(0.72, 0.66), 0.50, 0.36, r1, powered, 0.0)
+		_build_house(root, Vector3(0.44, 0.0, -0.40), Vector2(0.72, 0.66), 0.52, 0.36, r2, powered, deg_to_rad(90.0))
+		_build_house(root, Vector3(0.0, 0.0, 0.42), Vector2(1.16, 0.68), 0.58, 0.40, r3, powered, 0.0)
+	else:
+		# Lv 3 apartment residence with multi-row glowing windows & rooftop garden
+		var wall_mat := _get_mat("house_wall", Color("#fff6e6"), 0.8)
+		var roof_mat := _get_mat("roof_%d" % r1, ROOF_COLORS[r1], 0.62)
+		var win_mat := _win_lit_mat if powered else _win_unlit_mat
+
+		_add_box(root, Vector3(1.36, 1.05, 1.24), Vector3(0.0, 0.525, 0.0), wall_mat)
+		_add_prism_roof(root, Vector3(1.48, 0.48, 1.36), Vector3(0.0, 1.05 + 0.23, 0.0), roof_mat)
+
+		# Rooftop planter + pink cherry shrubs
+		var planter_mat := _get_mat("rooftop_green", Color("#4ade80"), 0.8)
+		var pink_mat := _get_mat("fol_p_2", PINK_FOLIAGE[2], 0.8)
+		_add_box(root, Vector3(0.56, 0.08, 0.32), Vector3(0.0, 1.09, 0.42), planter_mat)
+		_add_sphere(root, 0.11, Vector3(-0.15, 1.18, 0.42), pink_mat)
+		_add_sphere(root, 0.10, Vector3(0.15, 1.17, 0.42), pink_mat)
+
+		for row in range(2):
+			var wy: float = 0.34 + float(row) * 0.42
+			for col in range(3):
+				var wx: float = -0.38 + float(col) * 0.38
+				_add_box(root, Vector3(0.18, 0.20, 0.03), Vector3(wx, wy, 0.63), win_mat)
+				_add_box(root, Vector3(0.18, 0.20, 0.03), Vector3(wx, wy, -0.63), win_mat)
+			for col_s in range(2):
+				var wz: float = -0.26 + float(col_s) * 0.52
+				_add_box(root, Vector3(0.03, 0.20, 0.18), Vector3(0.69, wy, wz), win_mat)
+				_add_box(root, Vector3(0.03, 0.20, 0.18), Vector3(-0.69, wy, wz), win_mat)
+
+
+func _build_commercial(root: Node3D, tile: Dictionary) -> void:
+	var pad_mat := _get_mat("comm_pad", Color("#d8e0e9"), 0.84)
+	_add_box(root, Vector3(1.82, 0.03, 1.82), Vector3(0.0, 0.015, 0.0), pad_mat)
+
+	var level: int = int(tile.level)
+	if level == 0:
+		_build_zone_plot_frame(root, Color("#0284c7"), "c")
+		return
+
+	var powered: bool = bool(tile.powered)
+	var win_mat := _win_lit_mat if powered else _win_unlit_mat
+	var h0: int = tile_hash(int(tile.x), int(tile.y), 5)
+	var awning_idx: int = h0 % AWNING_COLORS.size()
+	var awning_mat := _get_mat("awning_%d" % awning_idx, AWNING_COLORS[awning_idx], 0.65)
+	var blue_mat := _get_mat("comm_blue", Color("#0284c7"), 0.55)
+	var sky_mat := _get_mat("comm_sky", Color("#38bdf8"), 0.4)
+	var white_mat := _get_mat("comm_wall", Color("#fffbf2"), 0.78)
+
+	if level == 1:
+		# Cozy shopfront (магазин) with colorful striped awning and warm display windows
+		_add_box(root, Vector3(1.26, 0.68, 1.12), Vector3(0.0, 0.34, 0.0), white_mat)
+		_add_box(root, Vector3(1.34, 0.16, 1.20), Vector3(0.0, 0.74, 0.0), blue_mat)
+		_add_box(root, Vector3(1.16, 0.06, 1.02), Vector3(0.0, 0.84, 0.0), sky_mat)
+
+		# Awning over front (+Z)
+		_add_box(root, Vector3(1.24, 0.08, 0.28), Vector3(0.0, 0.48, 0.66), awning_mat)
+		for i in range(3):
+			_add_box(root, Vector3(0.14, 0.085, 0.29), Vector3(-0.36 + float(i) * 0.36, 0.482, 0.66), white_mat)
+
+		# Illuminated shop sign + display windows
+		_add_box(root, Vector3(0.68, 0.16, 0.06), Vector3(0.0, 0.74, 0.62), sky_mat)
+		_add_box(root, Vector3(0.42, 0.28, 0.03), Vector3(-0.32, 0.24, 0.57), win_mat)
+		_add_box(root, Vector3(0.42, 0.28, 0.03), Vector3(0.32, 0.24, 0.57), win_mat)
+		_add_box(root, Vector3(0.42, 0.24, 0.03), Vector3(0.0, 0.34, -0.57), win_mat)
+	elif level == 2:
+		_add_box(root, Vector3(1.34, 1.12, 1.22), Vector3(0.0, 0.56, 0.0), blue_mat)
+		_add_box(root, Vector3(1.24, 0.44, 1.14), Vector3(0.0, 0.82, 0.0), sky_mat)
+		_add_box(root, Vector3(1.26, 0.09, 0.26), Vector3(0.0, 0.42, 0.70), awning_mat)
+		for row in range(2):
+			for col in range(3):
+				_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(-0.36 + float(col) * 0.36, 0.28 + float(row) * 0.42, 0.62), win_mat)
+				_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(-0.36 + float(col) * 0.36, 0.28 + float(row) * 0.42, -0.62), win_mat)
+	else:
+		var navy_mat := _get_mat("comm_navy", Color("#1e3a8a"), 0.5)
+		var glass_mat := _get_mat("comm_glass", Color("#bae6fd"), 0.3)
+		_add_box(root, Vector3(1.42, 1.10, 1.32), Vector3(0.0, 0.55, 0.0), navy_mat)
+		_add_box(root, Vector3(1.22, 0.55, 1.12), Vector3(0.0, 1.36, 0.0), blue_mat)
+		_add_box(root, Vector3(0.92, 0.18, 0.82), Vector3(0.0, 1.72, 0.0), glass_mat)
+		for row in range(3):
+			var wy: float = 0.28 + float(row) * 0.36
+			for col in range(3):
+				_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(-0.38 + float(col) * 0.38, wy, 0.67), win_mat)
+				_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(-0.38 + float(col) * 0.38, wy, -0.67), win_mat)
+
+
+func _build_industrial(root: Node3D, tile: Dictionary) -> void:
+	var pad_mat := _get_mat("ind_pad", Color("#b4ab9c"), 0.88)
+	_add_box(root, Vector3(1.82, 0.03, 1.82), Vector3(0.0, 0.015, 0.0), pad_mat)
+
+	var level: int = int(tile.level)
+	if level == 0:
+		_build_zone_plot_frame(root, Color("#ea580c"), "i")
+		return
+
+	var powered: bool = bool(tile.powered)
+	var win_mat := _win_lit_mat if powered else _win_unlit_mat
+	var wall_mat := _get_mat("ind_wall_%d" % mini(2, level), Color("#6b655e") if level >= 2 else Color("#8c857b"), 0.86)
+	var roof_mat := _get_mat("ind_roof", Color("#ea580c"), 0.72)
+	var roof_dark_mat := _get_mat("ind_roof_dark", Color("#c2410c"), 0.72)
+	var stack_mat := _get_mat("ind_stack", Color("#44403c"), 0.85)
+	var band_mat := _get_mat("ind_band", Color("#ef4444"), 0.6)
+	var silo_mat := _get_mat("ind_silo", Color("#cbd5e1"), 0.55, 0.2)
+
+	# Factory main hall
+	_add_box(root, Vector3(1.36, 0.64, 1.24), Vector3(-0.08, 0.32, 0.06), wall_mat)
+
+	# Sawtooth orange roofs
+	_add_prism_roof(root, Vector3(0.56, 0.30, 1.18), Vector3(-0.42, 0.79, 0.06), roof_mat)
+	if level >= 2:
+		_add_prism_roof(root, Vector3(0.56, 0.30, 1.18), Vector3(0.16, 0.79, 0.06), roof_dark_mat)
+	else:
+		_add_cyl(root, 0.22, 0.22, 0.56, Vector3(0.32, 0.28, 0.26), silo_mat, 14)
+
+	# Glowing factory windows
+	for col in range(3):
+		_add_box(root, Vector3(0.22, 0.16, 0.03), Vector3(-0.48 + float(col) * 0.40, 0.34, 0.69), win_mat)
+
+	# Tall smokestack (труба) + red band + animated 3D smoke puffs
+	var stack_h: float = 1.48 if level >= 2 else 1.26
+	var stack_pos := Vector3(0.56, stack_h * 0.5, -0.44)
+	_add_cyl(root, 0.13, 0.18, stack_h, stack_pos, stack_mat, 12)
+	_add_cyl(root, 0.145, 0.145, 0.12, Vector3(stack_pos.x, stack_h - 0.16, stack_pos.z), band_mat, 12)
+
+	for i in range(3):
+		var puff := _add_sphere(root, 0.14, Vector3(stack_pos.x, stack_h + 0.12, stack_pos.z), _smoke_mat)
+		puff.set_meta("anim_kind", "smoke")
+		puff.set_meta("smoke_phase", float(i) / 3.0 + float(int(tile.x) + int(tile.y)) * 0.13)
+
+
+func _build_park(root: Node3D, tile: Dictionary) -> void:
+	var lawn_mat := _get_mat("park_lawn", Color("#47c455"), 0.86)
+	_add_box(root, Vector3(1.86, 0.03, 1.86), Vector3(0.0, 0.015, 0.0), lawn_mat)
+
+	# Sandstone cross footpaths
+	var path_mat := _get_mat("sand_path", Color("#f3e5cc"), 0.85)
+	_add_box(root, Vector3(0.26, 0.04, 1.76), Vector3(0.0, 0.02, 0.0), path_mat)
+	_add_box(root, Vector3(1.76, 0.04, 0.26), Vector3(0.0, 0.02, 0.0), path_mat)
+
+	# Central fountain (фонтан)
+	var basin_mat := _get_mat("fountain_stone", Color("#f6ebd7"), 0.72)
+	var fwater_mat := _get_mat("fountain_water", Color("#06b6d4"), 0.15)
+	var jet_mat := _get_mat("fountain_jet", Color("#a5f3fc"), 0.2)
+	_add_cyl(root, 0.40, 0.42, 0.14, Vector3(0.0, 0.07, 0.0), basin_mat, 16)
+	_add_cyl(root, 0.32, 0.32, 0.08, Vector3(0.0, 0.12, 0.0), fwater_mat, 16)
+	_add_cyl(root, 0.07, 0.10, 0.24, Vector3(0.0, 0.20, 0.0), basin_mat, 10)
+	var jet := _add_sphere(root, 0.09, Vector3(0.0, 0.36, 0.0), jet_mat, Vector3(0.85, 1.45, 0.85))
+	jet.set_meta("anim_kind", "fountain")
+	jet.set_meta("jet_phase", float(int(tile.x) + int(tile.y)) * 0.6)
+
+	# Wooden benches
+	var bench_mat := _get_mat("park_bench", Color("#92400e"), 0.85)
+	_add_box(root, Vector3(0.26, 0.08, 0.10), Vector3(0.0, 0.06, -0.52), bench_mat)
+	_add_box(root, Vector3(0.26, 0.08, 0.10), Vector3(0.0, 0.06, 0.52), bench_mat)
+
+	# Four lush pink sakura trees in the corners
+	var corners := [
+		Vector3(-0.56, 0.0, -0.56),
+		Vector3(0.56, 0.0, -0.56),
+		Vector3(-0.56, 0.0, 0.56),
+		Vector3(0.56, 0.0, 0.56),
+	]
+	for i in range(corners.size()):
+		_build_tree(root, corners[i], 0.86, true, i)
+
+
+func _build_power(root: Node3D, tile: Dictionary) -> void:
+	# Concrete foundation pad
+	var pad_mat := _get_mat("turbine_pad", Color("#eef2f6"), 0.75)
+	var tower_mat := _get_mat("turbine_white", Color("#ffffff"), 0.45)
+	var tip_mat := _get_mat("turbine_tip", Color("#38bdf8"), 0.45)
+	var over := bool(tile.service_overloaded)
+	var beacon_key := "beacon_over" if over else "beacon_ok"
+	var beacon_mat: StandardMaterial3D
+	if _mat_cache.has(beacon_key):
+		beacon_mat = _mat_cache[beacon_key]
+	else:
+		var beacon_col := Color("#ef4444") if over else Color("#facc15")
+		beacon_mat = StandardMaterial3D.new()
+		beacon_mat.albedo_color = beacon_col
+		beacon_mat.emission_enabled = true
+		beacon_mat.emission = beacon_col
+		beacon_mat.emission_energy_multiplier = 1.6
+		_mat_cache[beacon_key] = beacon_mat
+
+	_add_cyl(root, 0.44, 0.48, 0.08, Vector3(0.0, 0.04, 0.0), pad_mat, 16)
+	_add_cyl(root, 0.055, 0.11, 1.92, Vector3(0.0, 1.00, 0.0), tower_mat, 12)
+	_add_box(root, Vector3(0.20, 0.20, 0.38), Vector3(0.0, 1.98, 0.02), tower_mat)
+	_add_sphere(root, 0.055, Vector3(0.0, 2.11, -0.06), beacon_mat)
+
+	# Rotating 3-blade rotor
+	var rotor := Node3D.new()
+	rotor.position = Vector3(0.0, 1.98, 0.23)
+	rotor.set_meta("anim_kind", "rotor")
+	rotor.set_meta("rotor_speed", 2.2 if bool(tile.connected) else 0.35)
+	rotor.set_meta("rotor_phase", float(int(tile.x) + int(tile.y)) * 0.7)
+	root.add_child(rotor)
+
+	_add_sphere(rotor, 0.08, Vector3.ZERO, tower_mat)
+	for i in range(3):
+		var blade_arm := Node3D.new()
+		blade_arm.rotation.z = float(i) * TAU / 3.0
+		rotor.add_child(blade_arm)
+		_add_box(blade_arm, Vector3(0.08, 0.72, 0.03), Vector3(0.0, 0.38, 0.0), tower_mat)
+		_add_box(blade_arm, Vector3(0.07, 0.16, 0.032), Vector3(0.0, 0.78, 0.0), tip_mat)
+
+
+func _build_clinic(root: Node3D, tile: Dictionary) -> void:
+	var pad_mat := _get_mat("clinic_pad", Color("#ddf3ff"), 0.8)
+	_add_box(root, Vector3(1.84, 0.03, 1.84), Vector3(0.0, 0.015, 0.0), pad_mat)
+
+	var white_mat := _get_mat("clinic_white", Color("#ffffff"), 0.6)
+	var trim_mat := _get_mat("clinic_trim", Color("#0284c7"), 0.55)
+	var sky_mat := _get_mat("comm_sky", Color("#38bdf8"), 0.4)
+	var cross_mat := _get_mat("clinic_cross", Color("#ef4444"), 0.5)
+	var bush_mat := _get_mat("fol_g_1", GREEN_FOLIAGE[1], 0.82)
+	var win_mat := _win_lit_mat if bool(tile.connected) else _win_unlit_mat
+
+	# Main clinic building
+	_add_box(root, Vector3(1.36, 0.86, 1.24), Vector3(0.0, 0.43, 0.0), white_mat)
+	_add_box(root, Vector3(1.44, 0.14, 1.32), Vector3(0.0, 0.90, 0.0), trim_mat)
+	_add_box(root, Vector3(1.24, 0.05, 1.12), Vector3(0.0, 0.98, 0.0), white_mat)
+
+	# Glowing entrance + windows
+	_add_box(root, Vector3(0.30, 0.34, 0.04), Vector3(0.0, 0.17, 0.63), sky_mat)
+	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(-0.40, 0.32, 0.63), win_mat)
+	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(0.40, 0.32, 0.63), win_mat)
+	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(-0.40, 0.32, -0.63), win_mat)
+	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(0.40, 0.32, -0.63), win_mat)
+
+	# Corner bushes
+	_add_sphere(root, 0.13, Vector3(-0.74, 0.11, 0.68), bush_mat)
+	_add_sphere(root, 0.13, Vector3(0.74, 0.11, 0.68), bush_mat)
+
+	# Rooftop circular medallion + bold 3D red cross
+	var badge_ring := Color("#ef4444") if bool(tile.service_overloaded) else Color("#38bdf8")
+	var ring_mat := _get_mat("clinic_ring_%s" % ("red" if bool(tile.service_overloaded) else "blue"), badge_ring, 0.5)
+	_add_cyl(root, 0.44, 0.44, 0.04, Vector3(0.0, 1.02, 0.0), ring_mat, 20)
+	_add_cyl(root, 0.38, 0.38, 0.05, Vector3(0.0, 1.03, 0.0), white_mat, 20)
+	_add_box(root, Vector3(0.18, 0.06, 0.54), Vector3(0.0, 1.07, 0.0), cross_mat)
+	_add_box(root, Vector3(0.54, 0.06, 0.18), Vector3(0.0, 1.07, 0.0), cross_mat)
+
+
+func _get_road_neighbors(city: Dictionary, x: int, y: int) -> Array:
+	var out: Array = []
+	for d in CityState.DIRS:
+		var nb: Variant = CityState.get_tile(city, x + d.x, y + d.y)
+		if CityState.is_road_like(nb):
+			out.append(nb)
+	return out
+
+
+func _create_car_node(col: Color) -> Node3D:
+	var car := Node3D.new()
+	var body_mat := _get_mat("car_body_%s" % col.to_html(false), col, 0.38, 0.15)
+	var glass_mat := _get_mat("car_cabin", Color("#1e293b"), 0.25, 0.3)
+	_add_box(car, Vector3(0.24, 0.12, 0.42), Vector3(0.0, 0.08, 0.0), body_mat)
+	_add_box(car, Vector3(0.18, 0.09, 0.22), Vector3(0.0, 0.17, -0.02), glass_mat)
+	_add_box(car, Vector3(0.06, 0.05, 0.03), Vector3(-0.07, 0.09, 0.22), _headlight_mat)
+	_add_box(car, Vector3(0.06, 0.05, 0.03), Vector3(0.07, 0.09, 0.22), _headlight_mat)
+	return car
+
+
+func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
+	var roads: Array = []
+	var w: int = int(city.width)
+	var h: int = int(city.height)
+	for y in range(h):
+		for x in range(w):
+			var t: Dictionary = city.grid[y][x]
+			if CityState.is_road_like(t):
+				roads.append(t)
+
+	if roads.is_empty():
+		cars.clear()
+		for cn in _car_nodes:
+			(cn as Node3D).queue_free()
+		_car_nodes.clear()
+		return
+
+	var pop: int = int(city.metrics.population)
+	var desired_cars: int = mini(55, maxi(2, int(round(float(pop) / 7.0)) + int(floor(float(roads.size()) / 4.0))))
+
+	while cars.size() < desired_cars:
+		var road: Dictionary = roads[_rng.randi_range(0, roads.size() - 1)]
+		var neighbors := _get_road_neighbors(city, int(road.x), int(road.y))
+		var target: Dictionary = neighbors[_rng.randi_range(0, neighbors.size() - 1)] if not neighbors.is_empty() else road
+		var col: Color = CAR_PALETTE[_rng.randi_range(0, CAR_PALETTE.size() - 1)]
+		cars.append({
+			"x": int(road.x),
+			"y": int(road.y),
+			"tx": int(target.x),
+			"ty": int(target.y),
+			"progress": _rng.randf(),
+			"speed": 0.9 + _rng.randf() * 0.6,
+		})
+		var cnode := _create_car_node(col)
+		cars_root.add_child(cnode)
+		_car_nodes.append(cnode)
+
+	while cars.size() > desired_cars:
+		cars.pop_back()
+		var rem: Node3D = _car_nodes.pop_back()
+		if rem != null:
+			rem.queue_free()
+
+	for i in range(cars.size()):
+		var car: Dictionary = cars[i]
+		var tile: Variant = CityState.get_tile(city, int(car.x), int(car.y))
+		if not CityState.is_road_like(tile):
+			var r: Dictionary = roads[_rng.randi_range(0, roads.size() - 1)]
+			car.x = int(r.x)
+			car.y = int(r.y)
+			car.tx = int(r.x)
+			car.ty = int(r.y)
+			car.progress = 0.0
+			continue
+
+		if not paused:
+			var ratio: float = float(tile.traffic) / float(Constants.ROAD_CAPACITY)
+			var slowdown: float = 0.35 if ratio > 0.9 else (0.65 if ratio > 0.55 else 1.0)
+			car.progress = float(car.progress) + dt * float(car.speed) * slowdown * 1.35
+
+			if float(car.progress) >= 1.0:
+				var prev_x: int = int(car.x)
+				var prev_y: int = int(car.y)
+				car.x = int(car.tx)
+				car.y = int(car.ty)
+				car.progress = 0.0
+
+				var neighbors := _get_road_neighbors(city, int(car.x), int(car.y))
+				if neighbors.is_empty():
+					car.tx = int(car.x)
+					car.ty = int(car.y)
+				else:
+					var forward: Array = []
+					for n in neighbors:
+						if int(n.x) != prev_x or int(n.y) != prev_y:
+							forward.append(n)
+					var pool: Array = forward if not forward.is_empty() else neighbors
+					var next_tile: Dictionary = pool[_rng.randi_range(0, pool.size() - 1)]
+					car.tx = int(next_tile.x)
+					car.ty = int(next_tile.y)
+
+		var cnode: Node3D = _car_nodes[i]
+		var p0 := Vector3((float(car.x) + 0.5) * TILE_SIZE, 0.0, (float(car.y) + 0.5) * TILE_SIZE)
+		var p1 := Vector3((float(car.tx) + 0.5) * TILE_SIZE, 0.0, (float(car.ty) + 0.5) * TILE_SIZE)
+		var pos := p0.lerp(p1, float(car.progress))
+		var target_tile: Variant = CityState.get_tile(city, int(car.tx), int(car.ty))
+		var y_from: float = 0.22 if tile.type == Constants.TILE_TYPE.BRIDGE else 0.06
+		var y_to: float = 0.22 if (target_tile != null and target_tile.type == Constants.TILE_TYPE.BRIDGE) else 0.06
+		pos.y = lerpf(y_from, y_to, float(car.progress))
+
+		var dir := p1 - p0
+		if dir.length_squared() > 0.001:
+			var angle: float = atan2(dir.x, dir.z)
+			cnode.rotation.y = angle
+			var right_lane := Vector3(dir.z, 0.0, -dir.x).normalized() * 0.22
+			pos += right_lane
+		cnode.position = pos
+
+
+func update_animations(dt: float, paused: bool, time_sec: float) -> void:
+	if not paused:
+		for r in _turbine_rotors:
+			var node: Node3D = r.node
+			if is_instance_valid(node):
+				node.rotation.z = -(time_sec * float(r.speed) + float(r.phase))
+
+	for s in _smoke_puffs:
+		var node: Node3D = s.node
+		if is_instance_valid(node):
+			var puff: float = fmod(time_sec * 0.55 + float(s.phase), 1.0)
+			var origin: Vector3 = s.origin
+			node.position = origin + Vector3(puff * 0.55, puff * 0.95, -puff * 0.25)
+			var sc: float = (0.7 + puff * 1.4) * (1.0 - puff * 0.35)
+			node.scale = Vector3.ONE * maxf(0.15, sc)
+
+	for j in _fountain_jets:
+		var node: Node3D = j.node
+		if is_instance_valid(node):
+			var bob: float = sin(time_sec * 4.5 + float(j.phase)) * 0.045
+			node.position.y = float(j.base_y) + bob
+
+	for a in _alert_beacons:
+		var node: Node3D = a.node
+		if is_instance_valid(node):
+			node.position.y = float(a.base_y) + sin(time_sec * 3.2 + float(a.phase)) * 0.08
+			node.rotation.y = time_sec * 1.8
+
+
+func update_cursor_and_previews(city: Dictionary, state: Dictionary) -> void:
+	for c in cursor_root.get_children():
+		c.queue_free()
+
+	var tool_id: String = str(state.tool)
+	var hover: Variant = state.hover_tile
+	var preview_tiles: Array = state.preview_tiles
+
+	# Preview tiles during drag-painting
+	for pt in preview_tiles:
+		if not (pt is Vector2i):
+			continue
+		var p: Vector2i = pt
+		if not CityState.in_bounds(city, p.x, p.y):
+			continue
+		var check := CityState.can_place_tool(city, p.x, p.y, tool_id)
+		var mat := _preview_ok_mat if bool(check.ok) else _preview_bad_mat
+		var t: Dictionary = city.grid[p.y][p.x]
+		var py: float = 0.04 if t.terrain != Constants.TERRAIN.WATER else -0.06
+		_add_box(cursor_root, Vector3(TILE_SIZE * 0.92, 0.08, TILE_SIZE * 0.92), Vector3((float(p.x) + 0.5) * TILE_SIZE, py, (float(p.y) + 0.5) * TILE_SIZE), mat)
+
+	# Hover tile outline & service radius ring
+	if hover != null and hover is Vector2i:
+		var hp: Vector2i = hover
+		if CityState.in_bounds(city, hp.x, hp.y):
+			var cx: float = (float(hp.x) + 0.5) * TILE_SIZE
+			var cz: float = (float(hp.y) + 0.5) * TILE_SIZE
+			var half: float = TILE_SIZE * 0.48
+			_add_box(cursor_root, Vector3(TILE_SIZE, 0.06, 0.08), Vector3(cx, 0.05, cz - half), _cursor_mat)
+			_add_box(cursor_root, Vector3(TILE_SIZE, 0.06, 0.08), Vector3(cx, 0.05, cz + half), _cursor_mat)
+			_add_box(cursor_root, Vector3(0.08, 0.06, TILE_SIZE), Vector3(cx - half, 0.05, cz), _cursor_mat)
+			_add_box(cursor_root, Vector3(0.08, 0.06, TILE_SIZE), Vector3(cx + half, 0.05, cz), _cursor_mat)
+
+			var rad_tiles: float = 0.0
+			if tool_id == Constants.TOOLS.POWER:
+				rad_tiles = float(Constants.TOOL_META[Constants.TOOLS.POWER].radius)
+			elif tool_id == Constants.TOOLS.CLINIC:
+				rad_tiles = float(Constants.TOOL_META[Constants.TOOLS.CLINIC].radius)
+			elif tool_id == Constants.TOOLS.PARK or tool_id == Constants.TOOLS.INDUSTRIAL:
+				rad_tiles = 3.0
+
+			if rad_tiles > 0.0:
+				var world_r: float = rad_tiles * TILE_SIZE
+				var segs: int = 36
+				for i in range(segs):
+					var a0: float = float(i) * TAU / float(segs)
+					var px: float = cx + cos(a0) * world_r
+					var pz: float = cz + sin(a0) * world_r
+					_add_box(cursor_root, Vector3(0.28, 0.05, 0.12), Vector3(px, 0.05, pz), _radius_mat, -a0 + PI * 0.5)
+
+	# Selected tile highlight when inspecting
+	var sel: Variant = state.selected_tile
+	if sel != null and sel is Vector2i and tool_id == Constants.TOOLS.INSPECT:
+		var sp: Vector2i = sel
+		if CityState.in_bounds(city, sp.x, sp.y):
+			var cx: float = (float(sp.x) + 0.5) * TILE_SIZE
+			var cz: float = (float(sp.y) + 0.5) * TILE_SIZE
+			var half: float = TILE_SIZE * 0.46
+			_add_box(cursor_root, Vector3(TILE_SIZE * 0.94, 0.09, 0.09), Vector3(cx, 0.06, cz - half), _radius_mat)
+			_add_box(cursor_root, Vector3(TILE_SIZE * 0.94, 0.09, 0.09), Vector3(cx, 0.06, cz + half), _radius_mat)
+			_add_box(cursor_root, Vector3(0.09, 0.09, TILE_SIZE * 0.94), Vector3(cx - half, 0.06, cz), _radius_mat)
+			_add_box(cursor_root, Vector3(0.09, 0.09, TILE_SIZE * 0.94), Vector3(cx + half, 0.06, cz), _radius_mat)
