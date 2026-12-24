@@ -858,3 +858,153 @@ static func get_goal_progress(city: Dictionary) -> Dictionary:
 		"population": pop,
 		"progress": progress,
 	}
+
+
+static func serialize_city(city: Dictionary) -> String:
+	var compact_grid: Array = []
+	for y in range(int(city.height)):
+		var row: Array = []
+		for x in range(int(city.width)):
+			var t: Dictionary = city.grid[y][x]
+			row.append({
+				"x": int(t.x),
+				"y": int(t.y),
+				"terrain": str(t.terrain),
+				"variant": int(t.variant),
+				"type": str(t.type),
+				"level": int(t.level),
+				"growth": int(t.growth),
+				"outside_connection": bool(t.get("outside_connection", false)),
+			})
+		compact_grid.append(row)
+
+	var event_log: Array = city.get("event_log", [])
+	var log_tail: Array = []
+	var start_idx: int = maxi(0, event_log.size() - 12)
+	for i in range(start_idx, event_log.size()):
+		log_tail.append(event_log[i])
+
+	var payload := {
+		"version": int(city.get("version", 1)),
+		"name": str(city.get("name", "Sunvale")),
+		"seed": int(city.get("seed", 2026)),
+		"width": int(city.width),
+		"height": int(city.height),
+		"tick": int(city.tick),
+		"funds": int(city.funds),
+		"tax_rate": int(city.tax_rate),
+		"outside_connection": city.get("outside_connection", null),
+		"grid": compact_grid,
+		"history": city.get("history", []),
+		"completed_milestones": city.get("completed_milestones", []),
+		"pending_event": city.get("pending_event", null),
+		"next_event_tick": int(city.get("next_event_tick", 6)),
+		"event_count": int(city.get("event_count", 0)),
+		"modifiers": city.get("modifiers", []),
+		"event_log": log_tail,
+	}
+	return JSON.stringify(payload)
+
+
+static func deserialize_city(json_str: String) -> Dictionary:
+	var parsed: Variant = JSON.parse_string(json_str)
+	if parsed == null or not (parsed is Dictionary):
+		return {}
+	var raw: Dictionary = parsed
+	if not raw.has("grid") or not (raw.grid is Array):
+		return {}
+	var w: int = int(raw.get("width", 0))
+	var h: int = int(raw.get("height", 0))
+	if w <= 0 or h <= 0:
+		return {}
+
+	var city: Dictionary = CityState.create_city(
+		int(raw.get("seed", 2026)),
+		w,
+		h,
+		false,
+		str(raw.get("name", "Sunvale"))
+	)
+	city.tick = int(raw.get("tick", 0))
+	city.funds = int(raw.get("funds", Constants.INITIAL_FUNDS))
+	var tax_raw: Variant = raw.get("tax_rate", raw.get("taxRate", Constants.DEFAULT_TAX_RATE))
+	city.tax_rate = clampi(int(tax_raw), 3, 18)
+
+	var hist_raw: Variant = raw.get("history", [])
+	city.history = (hist_raw as Array).slice(maxi(0, (hist_raw as Array).size() - 36)) if hist_raw is Array else []
+
+	var ms_raw: Variant = raw.get("completed_milestones", raw.get("completedMilestones", []))
+	city.completed_milestones = ms_raw if ms_raw is Array else []
+
+	city.pending_event = raw.get("pending_event", raw.get("pendingEvent", null))
+	city.next_event_tick = int(raw.get("next_event_tick", raw.get("nextEventTick", 6)))
+	city.event_count = int(raw.get("event_count", raw.get("eventCount", 0)))
+
+	var mod_raw: Variant = raw.get("modifiers", [])
+	city.modifiers = mod_raw if mod_raw is Array else []
+
+	var log_raw: Variant = raw.get("event_log", raw.get("eventLog", []))
+	city.event_log = (log_raw as Array).slice(maxi(0, (log_raw as Array).size() - 12)) if log_raw is Array else []
+
+	var oc_raw: Variant = raw.get("outside_connection", raw.get("outsideConnection", null))
+	if oc_raw is Dictionary:
+		city.outside_connection = {
+			"x": int(oc_raw.get("x", 0)),
+			"y": int(oc_raw.get("y", int(floor(float(h) * 0.5)))),
+			"dir": str(oc_raw.get("dir", "west")),
+		}
+	else:
+		city.outside_connection = null
+
+	var raw_grid: Array = raw.grid
+	for y in range(h):
+		if y >= raw_grid.size() or not (raw_grid[y] is Array):
+			continue
+		var raw_row: Array = raw_grid[y]
+		for x in range(w):
+			if x >= raw_row.size() or not (raw_row[x] is Dictionary):
+				continue
+			var src: Dictionary = raw_row[x]
+			var dst: Dictionary = city.grid[y][x]
+			dst.terrain = str(src.get("terrain", Constants.TERRAIN.GRASS))
+			dst.variant = int(src.get("variant", 0))
+			dst.type = str(src.get("type", Constants.TILE_TYPE.EMPTY))
+			dst.level = clampi(int(src.get("level", 0)), 0, 3)
+			dst.growth = clampi(int(src.get("growth", 0)), 0, 100)
+			dst.outside_connection = bool(src.get("outside_connection", false))
+			if bool(dst.outside_connection) and city.outside_connection == null:
+				city.outside_connection = {"x": x, "y": y, "dir": "west"}
+			CityState.update_tile_capacity(dst)
+
+	# Legacy save compatibility: ensure edge tile marked if outside_connection present
+	var oc_final: Variant = city.get("outside_connection", null)
+	if oc_final is Dictionary:
+		var edge_t: Variant = CityState.get_tile(city, int(oc_final.x), int(oc_final.y))
+		if edge_t != null:
+			edge_t.outside_connection = true
+
+	recompute_simulation_fields(city)
+	return city
+
+
+static func save_city_to_file(city: Dictionary, path: String = "user://sunvale_save.json") -> bool:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(serialize_city(city))
+	f.close()
+	return true
+
+
+static func load_city_from_file(path: String = "user://sunvale_save.json") -> Variant:
+	if not FileAccess.file_exists(path):
+		return null
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return null
+	var content: String = f.get_as_text()
+	f.close()
+	var loaded: Dictionary = deserialize_city(content)
+	if loaded.is_empty():
+		return null
+	return loaded

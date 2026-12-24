@@ -84,5 +84,19 @@ func _init() -> void:
 	Sim.step_simulation(cc, func() -> float: return 0.5)
 	_assert(int(cc.metrics.clinic_overloaded_zones) == 0, "second clinic clears overload")
 
-	print("ALL STAGE 3 MANDATE TESTS PASSED")
+	# 4. Save/load serialization roundtrip preserves outside_connection and mandate state
+	var sc := Sim.create_city(2026, 24, 18, true)
+	Sim.set_tax_rate(sc, 11.0)
+	for i in range(7):
+		Sim.step_simulation(sc, func() -> float: return 0.5)
+	var restored := Sim.deserialize_city(Sim.serialize_city(sc))
+	_assert(not restored.is_empty(), "deserialized city non-empty")
+	_assert(restored.outside_connection != null, "outside_connection preserved")
+	_assert(int(restored.tick) == int(sc.tick), "tick preserved")
+	_assert(int(restored.funds) == int(sc.funds), "funds preserved")
+	_assert(int(restored.tax_rate) == 11, "tax_rate preserved")
+	_assert(int(restored.metrics.population) == int(sc.metrics.population), "population preserved")
+	_assert(int(restored.budget.net_income) == int(sc.budget.net_income), "net_income preserved")
+
+	print("ALL STAGE 3+4 MANDATE & SAVE TESTS PASSED")
 	quit(0)

@@ -1,0 +1,856 @@
+extends CanvasLayer
+
+signal tool_selected(tool_id: String)
+signal overlay_selected(overlay_id: String)
+signal speed_selected(speed: int)
+signal step_month_requested
+signal tax_rate_changed(rate: int)
+signal save_requested
+signal load_requested
+signal new_starter_requested
+signal new_random_requested
+signal focus_city_requested
+signal fit_map_requested
+signal zoom_requested(factor: float)
+signal event_choice_selected(choice_index: int)
+
+const Constants = preload("res://src/constants.gd")
+const CityState = preload("res://src/city_state.gd")
+const Sim = preload("res://src/sim.gd")
+
+const PANEL_BG := Color(0.11, 0.10, 0.11, 0.82)
+const PANEL_BORDER := Color(0.85, 0.78, 0.68, 0.36)
+const TEXT_MAIN := Color("#f2ede4")
+const TEXT_MUTED := Color("#c4baa8")
+const TEXT_POS := Color("#88bf8e")
+const TEXT_WARN := Color("#e0b368")
+const TEXT_NEG := Color("#d97268")
+const TEXT_ACCENT := Color("#e6c989")
+
+const OVERLAY_DEFS := [
+	{"id": "none", "label": "Карта", "key": ""},
+	{"id": "traffic", "label": "Трафик", "key": "T"},
+	{"id": "happiness", "label": "Счастье", "key": "H"},
+	{"id": "pollution", "label": "Смог", "key": "P"},
+	{"id": "services", "label": "Службы", "key": "V"},
+]
+
+var _root: Control
+
+# Top metrics
+var _cal_label: Label
+var _pop_val: Label
+var _pop_sub: Label
+var _funds_val: Label
+var _funds_sub: Label
+var _happy_val: Label
+var _happy_sub: Label
+var _traffic_val: Label
+var _traffic_sub: Label
+var _services_val: Label
+var _services_sub: Label
+var _demand_bars: Dictionary = {}
+var _speed_buttons: Dictionary = {}
+
+# Left floating widgets
+var _overlay_buttons: Dictionary = {}
+var _overlay_legend: Label
+var _goal_title: Label
+var _goal_next: Label
+var _goal_bar: ProgressBar
+var _goal_note: Label
+var _event_log_label: Label
+
+# Right inspector
+var _insp_title: Label
+var _insp_coords: Label
+var _insp_body: Label
+
+# Bottom dock
+var _status_label: Label
+var _tool_buttons: Dictionary = {}
+var _tool_hint: Label
+
+# Modals
+var _modal_budget: Control
+var _tax_slider: HSlider
+var _tax_val_label: Label
+var _bud_labels: Dictionary = {}
+
+var _modal_save: Control
+var _save_status_label: Label
+
+var _modal_help: Control
+
+var _modal_event: Control
+var _event_heading: Label
+var _event_text: Label
+var _event_choices_box: VBoxContainer
+var _event_shown_id: String = ""
+
+
+func _ready() -> void:
+	name = "HudLayer"
+	_build_ui()
+
+
+func _panel_style(bg: Color = PANEL_BG, border: Color = PANEL_BORDER, radius: int = 8) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(radius)
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
+	return sb
+
+
+func _label(text_str: String, size: int = 12, col: Color = TEXT_MAIN) -> Label:
+	var l := Label.new()
+	l.text = text_str
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", col)
+	return l
+
+
+func _btn(text_str: String, size: int = 12, toggle: bool = false, tip: String = "") -> Button:
+	var b := Button.new()
+	b.text = text_str
+	b.focus_mode = Control.FOCUS_NONE
+	b.toggle_mode = toggle
+	b.tooltip_text = tip
+	b.add_theme_font_size_override("font_size", size)
+	b.add_theme_color_override("font_color", TEXT_MAIN)
+	b.add_theme_stylebox_override("normal", _panel_style(Color(0.18, 0.16, 0.17, 0.85), Color(0.85, 0.78, 0.68, 0.28), 6))
+	b.add_theme_stylebox_override("hover", _panel_style(Color(0.28, 0.25, 0.24, 0.92), Color(0.90, 0.80, 0.60, 0.55), 6))
+	b.add_theme_stylebox_override("pressed", _panel_style(Color(0.36, 0.29, 0.22, 0.95), Color(0.92, 0.79, 0.52, 0.85), 6))
+	return b
+
+
+func _make_metric_card(parent: Node, title: String) -> Dictionary:
+	var box := PanelContainer.new()
+	box.add_theme_stylebox_override("panel", _panel_style(Color(0.14, 0.13, 0.14, 0.75), Color(0.85, 0.78, 0.68, 0.22), 6))
+	parent.add_child(box)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 0)
+	box.add_child(v)
+	var lbl := _label(title, 10, TEXT_MUTED)
+	var val := _label("0", 14, TEXT_MAIN)
+	var sub := _label("", 10, TEXT_MUTED)
+	v.add_child(lbl)
+	v.add_child(val)
+	v.add_child(sub)
+	return {"val": val, "sub": sub}
+
+
+func _make_demand_col(parent: Node, key: String, bar_col: Color, tip: String) -> void:
+	var v := VBoxContainer.new()
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_theme_constant_override("separation", 2)
+	v.tooltip_text = tip
+	parent.add_child(v)
+
+	var track := Control.new()
+	track.custom_minimum_size = Vector2(12, 34)
+	v.add_child(track)
+
+	var bg := ColorRect.new()
+	bg.color = Color(0.25, 0.23, 0.24, 0.85)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	track.add_child(bg)
+
+	var mid := ColorRect.new()
+	mid.color = Color(0.85, 0.78, 0.68, 0.45)
+	mid.anchor_left = 0.0
+	mid.anchor_right = 1.0
+	mid.anchor_top = 0.5
+	mid.anchor_bottom = 0.5
+	mid.offset_top = -0.5
+	mid.offset_bottom = 0.5
+	track.add_child(mid)
+
+	var fill := ColorRect.new()
+	fill.color = bar_col
+	fill.anchor_left = 0.0
+	fill.anchor_right = 1.0
+	fill.anchor_top = 0.5
+	fill.anchor_bottom = 0.5
+	track.add_child(fill)
+
+	var lbl := _label(key, 10, TEXT_MUTED)
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(lbl)
+	_demand_bars[key] = fill
+
+
+func _make_modal_backdrop(title_str: String, width_px: float = 460.0, show_close: bool = true) -> Dictionary:
+	var backdrop := ColorRect.new()
+	backdrop.color = Color(0.05, 0.04, 0.06, 0.60)
+	backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	backdrop.visible = false
+	_root.add_child(backdrop)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	backdrop.add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(width_px, 0.0)
+	card.add_theme_stylebox_override("panel", _panel_style(Color(0.12, 0.11, 0.12, 0.96), Color(0.88, 0.79, 0.64, 0.50), 10))
+	center.add_child(card)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	card.add_child(vbox)
+
+	var head := HBoxContainer.new()
+	vbox.add_child(head)
+	var heading := _label(title_str, 16, TEXT_ACCENT)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(heading)
+
+	if show_close:
+		var close_btn := _btn("×", 14, false, "Закрыть")
+		close_btn.pressed.connect(func() -> void: backdrop.visible = false)
+		head.add_child(close_btn)
+
+	return {"backdrop": backdrop, "heading": heading, "body": vbox}
+
+
+func _build_ui() -> void:
+	_root = Control.new()
+	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_root)
+
+	_build_top_bar()
+	_build_left_stack()
+	_build_inspector()
+	_build_bottom_dock()
+	_build_modals()
+
+
+func _build_top_bar() -> void:
+	var bar_panel := PanelContainer.new()
+	bar_panel.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	bar_panel.offset_left = 10.0
+	bar_panel.offset_top = 8.0
+	bar_panel.offset_right = -10.0
+	bar_panel.offset_bottom = 66.0
+	bar_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	bar_panel.add_theme_stylebox_override("panel", _panel_style())
+	_root.add_child(bar_panel)
+
+	var hbox := HBoxContainer.new()
+	hbox.add_theme_constant_override("separation", 8)
+	bar_panel.add_child(hbox)
+
+	# Brand + calendar
+	var brand_v := VBoxContainer.new()
+	brand_v.alignment = BoxContainer.ALIGNMENT_CENTER
+	brand_v.add_theme_constant_override("separation", 0)
+	brand_v.add_child(_label("Sunvale 3D", 15, TEXT_ACCENT))
+	_cal_label = _label("Янв 2026", 11, TEXT_MUTED)
+	brand_v.add_child(_cal_label)
+	hbox.add_child(brand_v)
+
+	# Metrics
+	var m_pop := _make_metric_card(hbox, "Население")
+	_pop_val = m_pop.val
+	_pop_sub = m_pop.sub
+	var m_funds := _make_metric_card(hbox, "Казна")
+	_funds_val = m_funds.val
+	_funds_sub = m_funds.sub
+	var m_hap := _make_metric_card(hbox, "Счастье")
+	_happy_val = m_hap.val
+	_happy_sub = m_hap.sub
+	var m_tr := _make_metric_card(hbox, "Трафик")
+	_traffic_val = m_tr.val
+	_traffic_sub = m_tr.sub
+	var m_srv := _make_metric_card(hbox, "Службы ⚡/✚")
+	_services_val = m_srv.val
+	_services_sub = m_srv.sub
+
+	# RCI demand bars
+	var dem_box := HBoxContainer.new()
+	dem_box.add_theme_constant_override("separation", 5)
+	_make_demand_col(dem_box, "R", Color("#6a9e62"), "Спрос на жильё")
+	_make_demand_col(dem_box, "C", Color("#6d91ad"), "Спрос на коммерцию")
+	_make_demand_col(dem_box, "I", Color("#c28a5e"), "Спрос на заводы")
+	hbox.add_child(dem_box)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hbox.add_child(spacer)
+
+	# Speed controls
+	var spd_box := HBoxContainer.new()
+	spd_box.add_theme_constant_override("separation", 3)
+	hbox.add_child(spd_box)
+	for sp_def in [{"s": 0, "t": "Пауза"}, {"s": 1, "t": "1x"}, {"s": 2, "t": "2x"}, {"s": 4, "t": "4x"}]:
+		var s_val: int = int(sp_def.s)
+		var b := _btn(str(sp_def.t), 11, true)
+		b.pressed.connect(func() -> void: speed_selected.emit(s_val))
+		spd_box.add_child(b)
+		_speed_buttons[s_val] = b
+
+	var btn_step := _btn("+1 мес", 11, false, "Шаг на 1 месяц [M]")
+	btn_step.pressed.connect(func() -> void: step_month_requested.emit())
+	spd_box.add_child(btn_step)
+
+	var btn_budget := _btn("Бюджет", 11, false, "Налоги и бюджет")
+	btn_budget.pressed.connect(func() -> void: _modal_budget.visible = true)
+	hbox.add_child(btn_budget)
+
+	var btn_city := _btn("Город", 11, false, "Сохранить, загрузить, новая карта")
+	btn_city.pressed.connect(func() -> void: _modal_save.visible = true)
+	hbox.add_child(btn_city)
+
+	var btn_help := _btn("?", 12, false, "Руководство мэра")
+	btn_help.pressed.connect(func() -> void: _modal_help.visible = true)
+	hbox.add_child(btn_help)
+
+
+func _build_left_stack() -> void:
+	var stack := VBoxContainer.new()
+	stack.position = Vector2(10.0, 74.0)
+	stack.add_theme_constant_override("separation", 6)
+	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(stack)
+
+	# 3D overlays panel
+	var ov_panel := PanelContainer.new()
+	ov_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	ov_panel.add_theme_stylebox_override("panel", _panel_style())
+	stack.add_child(ov_panel)
+	var ov_v := VBoxContainer.new()
+	ov_v.add_theme_constant_override("separation", 4)
+	ov_panel.add_child(ov_v)
+	var ov_row := HBoxContainer.new()
+	ov_row.add_theme_constant_override("separation", 3)
+	ov_v.add_child(ov_row)
+	for odef in OVERLAY_DEFS:
+		var oid: String = str(odef.id)
+		var okey: String = str(odef.key)
+		var tip_str := "Клавиша %s" % okey if not okey.is_empty() else "Обычный 3D-вид"
+		var b := _btn(str(odef.label), 11, true, tip_str)
+		b.pressed.connect(func() -> void: overlay_selected.emit(oid))
+		ov_row.add_child(b)
+		_overlay_buttons[oid] = b
+	_overlay_legend = _label("", 10, TEXT_MUTED)
+	_overlay_legend.visible = false
+	ov_v.add_child(_overlay_legend)
+
+	# Camera controls
+	var cam_panel := PanelContainer.new()
+	cam_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	cam_panel.add_theme_stylebox_override("panel", _panel_style())
+	stack.add_child(cam_panel)
+	var cam_row := HBoxContainer.new()
+	cam_row.add_theme_constant_override("separation", 4)
+	cam_panel.add_child(cam_row)
+	var b_focus := _btn("К городу [F]", 11)
+	b_focus.pressed.connect(func() -> void: focus_city_requested.emit())
+	cam_row.add_child(b_focus)
+	var b_fit := _btn("Вся карта [G]", 11)
+	b_fit.pressed.connect(func() -> void: fit_map_requested.emit())
+	cam_row.add_child(b_fit)
+	var b_zin := _btn("+", 11, false, "Приблизить")
+	b_zin.pressed.connect(func() -> void: zoom_requested.emit(0.84))
+	cam_row.add_child(b_zin)
+	var b_zout := _btn("−", 11, false, "Отдалить")
+	b_zout.pressed.connect(func() -> void: zoom_requested.emit(1.18))
+	cam_row.add_child(b_zout)
+
+	# Goal / Mayor's mandate card
+	var goal_panel := PanelContainer.new()
+	goal_panel.custom_minimum_size = Vector2(256.0, 0.0)
+	goal_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	goal_panel.add_theme_stylebox_override("panel", _panel_style())
+	stack.add_child(goal_panel)
+	var gv := VBoxContainer.new()
+	gv.add_theme_constant_override("separation", 4)
+	goal_panel.add_child(gv)
+
+	var gh := HBoxContainer.new()
+	gv.add_child(gh)
+	_goal_title = _label("Хутор", 13, TEXT_ACCENT)
+	_goal_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	gh.add_child(_goal_title)
+	_goal_next = _label("→ Посёлок", 11, TEXT_MUTED)
+	gh.add_child(_goal_next)
+
+	_goal_bar = ProgressBar.new()
+	_goal_bar.min_value = 0.0
+	_goal_bar.max_value = 100.0
+	_goal_bar.show_percentage = false
+	_goal_bar.custom_minimum_size = Vector2(0.0, 8.0)
+	gv.add_child(_goal_bar)
+
+	_goal_note = _label("Цель: население 60 — грант $250", 11, TEXT_MAIN)
+	_goal_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	gv.add_child(_goal_note)
+
+	_event_log_label = _label("", 10, TEXT_MUTED)
+	_event_log_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	gv.add_child(_event_log_label)
+
+
+func _build_inspector() -> void:
+	var panel := PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	panel.offset_left = -266.0
+	panel.offset_right = -10.0
+	panel.offset_top = 74.0
+	panel.custom_minimum_size = Vector2(256.0, 0.0)
+	panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	panel.add_theme_stylebox_override("panel", _panel_style())
+	_root.add_child(panel)
+
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 4)
+	panel.add_child(v)
+
+	var head := HBoxContainer.new()
+	v.add_child(head)
+	_insp_title = _label("Выберите клетку", 13, TEXT_ACCENT)
+	_insp_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(_insp_title)
+	_insp_coords = _label("—", 11, TEXT_MUTED)
+	head.add_child(_insp_coords)
+
+	_insp_body = _label("Наведите или кликните клетку инструментом «Осмотр».", 11, TEXT_MAIN)
+	_insp_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	v.add_child(_insp_body)
+
+
+func _build_bottom_dock() -> void:
+	var bottom_v := VBoxContainer.new()
+	bottom_v.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	bottom_v.offset_left = 10.0
+	bottom_v.offset_right = -10.0
+	bottom_v.offset_top = -118.0
+	bottom_v.offset_bottom = -8.0
+	bottom_v.alignment = BoxContainer.ALIGNMENT_END
+	bottom_v.add_theme_constant_override("separation", 5)
+	bottom_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(bottom_v)
+
+	_status_label = _label("", 13, TEXT_ACCENT)
+	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_status_label.visible = false
+	bottom_v.add_child(_status_label)
+
+	var dock_center := CenterContainer.new()
+	dock_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bottom_v.add_child(dock_center)
+
+	var dock_panel := PanelContainer.new()
+	dock_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	dock_panel.add_theme_stylebox_override("panel", _panel_style())
+	dock_center.add_child(dock_panel)
+
+	var dock_h := HBoxContainer.new()
+	dock_h.add_theme_constant_override("separation", 4)
+	dock_panel.add_child(dock_h)
+
+	for tool_id in Constants.TOOL_ORDER:
+		var tid: String = str(tool_id)
+		var meta: Dictionary = Constants.TOOL_META.get(tid, {})
+		var cost_val: int = int(meta.get("cost", 0))
+		var txt := "[%s] %s%s" % [
+			str(meta.get("shortcut", "")),
+			str(meta.get("label", tid)),
+			(" $%d" % cost_val) if cost_val > 0 else "",
+		]
+		var b := _btn(txt, 11, true, str(meta.get("description", "")))
+		b.pressed.connect(func() -> void: tool_selected.emit(tid))
+		dock_h.add_child(b)
+		_tool_buttons[tid] = b
+
+	_tool_hint = _label("Осмотр клетки · ПКМ: орбита · СКМ/Shift+ПКМ/WASD: панорама · Колесо: зум · Q/E: поворот", 11, TEXT_MUTED)
+	_tool_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	bottom_v.add_child(_tool_hint)
+
+
+func _build_modals() -> void:
+	# Budget modal
+	var bm := _make_modal_backdrop("Бюджет и налоги", 440.0, true)
+	_modal_budget = bm.backdrop
+	var bb: VBoxContainer = bm.body
+
+	var tax_row := HBoxContainer.new()
+	bb.add_child(tax_row)
+	var tax_lbl := _label("Ставка налога", 12, TEXT_MAIN)
+	tax_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tax_row.add_child(tax_lbl)
+	_tax_val_label = _label("9%", 14, TEXT_ACCENT)
+	tax_row.add_child(_tax_val_label)
+
+	_tax_slider = HSlider.new()
+	_tax_slider.min_value = 3.0
+	_tax_slider.max_value = 18.0
+	_tax_slider.step = 1.0
+	_tax_slider.value = 9.0
+	_tax_slider.value_changed.connect(func(v: float) -> void: tax_rate_changed.emit(int(roundf(v))))
+	bb.add_child(_tax_slider)
+
+	var note := _label("Низкие налоги повышают счастье и спрос; высокие пополняют казну, но снижают довольство.", 11, TEXT_MUTED)
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	bb.add_child(note)
+
+	for row_def in [
+		{"k": "res", "t": "Налог с жилья"},
+		{"k": "com", "t": "Налог с коммерции"},
+		{"k": "ind", "t": "Налог с заводов"},
+		{"k": "rev", "t": "Всего доходов"},
+		{"k": "road", "t": "Дороги и мосты"},
+		{"k": "park", "t": "Парки"},
+		{"k": "srv", "t": "Ветряки и клиники"},
+		{"k": "debt", "t": "Проценты по долгу"},
+		{"k": "upkeep", "t": "Всего расходов"},
+		{"k": "net", "t": "Чистый поток / мес"},
+	]:
+		var lr := HBoxContainer.new()
+		bb.add_child(lr)
+		var kl := _label(str(row_def.t), 12, TEXT_MAIN if row_def.k in ["rev", "upkeep", "net"] else TEXT_MUTED)
+		kl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lr.add_child(kl)
+		var vl := _label("$0", 12, TEXT_MAIN)
+		lr.add_child(vl)
+		_bud_labels[str(row_def.k)] = vl
+
+	# Save / City modal
+	var sm := _make_modal_backdrop("Город и сохранения", 400.0, true)
+	_modal_save = sm.backdrop
+	var sb: VBoxContainer = sm.body
+	var snote := _label("Автосохранение каждые 15 секунд в user://sunvale_save.json.", 11, TEXT_MUTED)
+	snote.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sb.add_child(snote)
+	var sg := GridContainer.new()
+	sg.columns = 2
+	sg.add_theme_constant_override("h_separation", 8)
+	sg.add_theme_constant_override("v_separation", 8)
+	sb.add_child(sg)
+	var b_save := _btn("Сохранить", 12)
+	b_save.pressed.connect(func() -> void: save_requested.emit())
+	sg.add_child(b_save)
+	var b_load := _btn("Загрузить", 12)
+	b_load.pressed.connect(func() -> void: load_requested.emit())
+	sg.add_child(b_load)
+	var b_starter := _btn("Стартовый город", 12)
+	b_starter.pressed.connect(func() -> void:
+		_modal_save.visible = false
+		new_starter_requested.emit()
+	)
+	sg.add_child(b_starter)
+	var b_rand := _btn("Новая карта", 12)
+	b_rand.pressed.connect(func() -> void:
+		_modal_save.visible = false
+		new_random_requested.emit()
+	)
+	sg.add_child(b_rand)
+	_save_status_label = _label("", 11, TEXT_POS)
+	sb.add_child(_save_status_label)
+
+	# Help modal
+	var hm := _make_modal_backdrop("Sunvale — руководство мэра", 560.0, true)
+	_modal_help = hm.backdrop
+	var hb: VBoxContainer = hm.body
+	var help_text := (
+		"1. Дороги и внешняя связь: дорога обязана быть подключена к региональной дороге у края карты. Через реку строится мост ($60).\n"
+		+ "2. Зоны R / C / I: растут только при доступе к подключённой дорожной сети. Следите за спросом и безработицей.\n"
+		+ "3. Службы: ветряк (радиус 5, мощность 240) нужен для роста выше ур. 1; клиника (радиус 4, лимит 300) повышает счастье жилья.\n"
+		+ "4. Цели и события: рост населения открывает статусы (60–1200) и гранты. Каждые ~6 месяцев город ставит вас перед выбором.\n"
+		+ "5. Счастье, смог, трафик: держите заводы подальше от жилья или прикрывайте парками. Слои: T / H / P / V.\n"
+		+ "6. Казна и долг: при уходе в минус начисляются проценты (2%/мес), падает счастье и останавливается рост зон.\n\n"
+		+ "Клавиши: 1–9/X инструменты · Пробел пауза · M +1 мес · T/H/P/V слои · F к городу · G вся карта · ПКМ орбита · WASD/СКМ панорама · Колесо зум."
+	)
+	var hl := _label(help_text, 12, TEXT_MAIN)
+	hl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hb.add_child(hl)
+	var h_ok := _btn("Строить город", 12)
+	h_ok.pressed.connect(func() -> void: _modal_help.visible = false)
+	hb.add_child(h_ok)
+
+	# City Event modal (no close button — requires a decision)
+	var em := _make_modal_backdrop("Событие в городе", 460.0, false)
+	_modal_event = em.backdrop
+	_event_heading = em.heading
+	var eb: VBoxContainer = em.body
+	_event_text = _label("", 12, TEXT_MAIN)
+	_event_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	eb.add_child(_event_text)
+	_event_choices_box = VBoxContainer.new()
+	_event_choices_box.add_theme_constant_override("separation", 6)
+	eb.add_child(_event_choices_box)
+	eb.add_child(_label("Время в городе остановлено, пока вы не примете решение.", 11, TEXT_MUTED))
+
+
+func close_all_modals() -> bool:
+	var closed := false
+	for m in [_modal_budget, _modal_save, _modal_help]:
+		if m != null and m.visible:
+			m.visible = false
+			closed = true
+	return closed
+
+
+func set_save_status(msg: String) -> void:
+	if _save_status_label != null:
+		_save_status_label.text = msg
+
+
+func _set_demand_bar(key: String, val: int) -> void:
+	if not _demand_bars.has(key):
+		return
+	var fill: ColorRect = _demand_bars[key]
+	var pct: float = clampf(absf(float(val)) / 100.0, 0.0, 1.0) * 0.5
+	if val >= 0:
+		fill.anchor_top = 0.5 - pct
+		fill.anchor_bottom = 0.5
+	else:
+		fill.anchor_top = 0.5
+		fill.anchor_bottom = 0.5 + pct
+
+
+func _overlay_legend_text(overlay_id: String) -> String:
+	match overlay_id:
+		Constants.OVERLAYS.TRAFFIC:
+			return "Зелёный: свободно · Жёлтый: плотно · Красный: пробка · Серый: нет связи"
+		Constants.OVERLAYS.HAPPINESS:
+			return "Зелёный ≥70% · Жёлтый 45–69% · Красный <45%"
+		Constants.OVERLAYS.POLLUTION:
+			return "Высота и плотность дымки — уровень промышленного смога"
+		Constants.OVERLAYS.SERVICES:
+			return "Золото: свет · Голубой: клиника · Бирюза: оба · Красный: перегрузка"
+	return ""
+
+
+func _format_tile_name(tile: Dictionary) -> String:
+	if tile.type == Constants.TILE_TYPE.EMPTY:
+		if tile.terrain == Constants.TERRAIN.WATER:
+			return "Река"
+		if tile.terrain == Constants.TERRAIN.FOREST:
+			return "Лес"
+		return "Луг"
+	match tile.type:
+		Constants.TILE_TYPE.ROAD:
+			return "Внешняя дорога" if bool(tile.get("outside_connection", false)) else "Дорога"
+		Constants.TILE_TYPE.BRIDGE:
+			return "Мост"
+		Constants.TILE_TYPE.RESIDENTIAL:
+			return "Жильё (ур. %d)" % int(tile.level)
+		Constants.TILE_TYPE.COMMERCIAL:
+			return "Коммерция (ур. %d)" % int(tile.level)
+		Constants.TILE_TYPE.INDUSTRIAL:
+			return "Завод (ур. %d)" % int(tile.level)
+		Constants.TILE_TYPE.PARK:
+			return "Парк"
+		Constants.TILE_TYPE.POWER:
+			return "Ветряк ⚡"
+		Constants.TILE_TYPE.CLINIC:
+			return "Клиника ✚"
+	return str(tile.type)
+
+
+func _update_inspector(city: Dictionary, state: Dictionary) -> void:
+	var target_var: Variant = state.selected_tile if state.selected_tile != null else state.hover_tile
+	if target_var == null or not (target_var is Vector2i):
+		_insp_title.text = "Выберите клетку"
+		_insp_coords.text = "—"
+		_insp_body.text = "Кликните клетку инструментом «Осмотр» или тяните мышью, чтобы строить."
+		return
+	var pos: Vector2i = target_var
+	var tile_var: Variant = CityState.get_tile(city, pos.x, pos.y)
+	if tile_var == null:
+		return
+	var t: Dictionary = tile_var
+	_insp_title.text = _format_tile_name(t)
+	_insp_coords.text = "(%d, %d)" % [int(t.x), int(t.y)]
+
+	var lines: Array = []
+	if CityState.is_road_like(t):
+		var pct: int = int(roundf(float(t.traffic) / float(Constants.ROAD_CAPACITY) * 100.0))
+		lines.append("Связь с миром: %s" % ("Да" if bool(t.connected) else "НЕТ (тупик)"))
+		lines.append("Загрузка: %d / %d (%d%%)" % [int(t.traffic), Constants.ROAD_CAPACITY, pct])
+		lines.append("Содержание: %s" % ("$3/мес" if t.type == Constants.TILE_TYPE.BRIDGE else "$1/мес"))
+	elif t.type != Constants.TILE_TYPE.EMPTY:
+		lines.append("Дорога: %s" % ("Подключена" if bool(t.connected) else "Нет связи с миром!"))
+		if t.type == Constants.TILE_TYPE.RESIDENTIAL:
+			lines.append("Жителей: %d" % int(t.population))
+			lines.append("Счастье: %d%%" % int(t.happiness))
+			lines.append("Рост: %s" % ("Макс. уровень" if int(t.level) >= 3 else "%d%%" % int(t.growth)))
+		elif t.type == Constants.TILE_TYPE.COMMERCIAL or t.type == Constants.TILE_TYPE.INDUSTRIAL:
+			lines.append("Рабочих мест: %d" % int(t.jobs))
+			lines.append("Счастье: %d%%" % int(t.happiness))
+			lines.append("Рост: %s" % ("Макс. уровень" if int(t.level) >= 3 else "%d%%" % int(t.growth)))
+		elif t.type == Constants.TILE_TYPE.PARK:
+			lines.append("Содержание: $3/мес")
+			lines.append("Эффект: +счастье, −смог")
+		if t.type == Constants.TILE_TYPE.POWER:
+			var cap: int = int(t.service_capacity) if int(t.service_capacity) > 0 else 240
+			lines.append("Нагрузка: %d / %d%s" % [int(t.service_load), cap, " (ПЕРЕГРУЗ!)" if bool(t.service_overloaded) else ""])
+			lines.append("Радиус: 5 · $14/мес")
+		elif t.type == Constants.TILE_TYPE.CLINIC:
+			var ccap: int = int(t.service_capacity) if int(t.service_capacity) > 0 else 300
+			lines.append("Пациенты: %d / %d%s" % [int(t.service_load), ccap, " (ПЕРЕПОЛНЕНА!)" if bool(t.service_overloaded) else ""])
+			lines.append("Радиус: 4 · $18/мес")
+		else:
+			var pwr_txt: String = "Есть" if bool(t.powered) else ("Перегрузка сети!" if bool(t.power_overload) else "Нет (лимит ур. 1)")
+			lines.append("Свет ⚡: %s" % pwr_txt)
+			if t.type == Constants.TILE_TYPE.RESIDENTIAL:
+				var cl_txt: String = "В радиусе" if bool(t.clinic_covered) else ("Переполнена" if bool(t.clinic_overload) else "Далеко")
+				lines.append("Клиника ✚: %s" % cl_txt)
+		lines.append("Смог: %d · Парк: +%d" % [int(roundf(float(t.pollution))), int(roundf(float(t.park_bonus)))])
+	else:
+		lines.append("Смог: %d · Привлекательность: +%d" % [int(roundf(float(t.pollution))), int(roundf(float(t.park_bonus)))])
+	_insp_body.text = "\n".join(lines)
+
+
+func refresh(city: Dictionary, state: Dictionary) -> void:
+	if _cal_label == null:
+		return
+	var metrics: Dictionary = city.metrics
+	var budget: Dictionary = city.budget
+	var demand: Dictionary = city.demand
+
+	_cal_label.text = Sim.format_calendar(int(city.tick))
+	_pop_val.text = "%d" % int(metrics.population)
+	_pop_sub.text = "%d раб. мест" % int(metrics.total_jobs)
+
+	_funds_val.text = "$%d" % int(city.funds)
+	var net: int = int(budget.net_income)
+	_funds_sub.text = "%s$%d/мес" % ["+" if net >= 0 else "", net]
+	_funds_sub.add_theme_color_override("font_color", TEXT_POS if net >= 0 else TEXT_NEG)
+
+	var hap: int = int(metrics.happiness)
+	_happy_val.text = "%d%%" % hap
+	if hap >= 75:
+		_happy_sub.text = "Процветает"
+		_happy_sub.add_theme_color_override("font_color", TEXT_POS)
+	elif hap >= 50:
+		_happy_sub.text = "Стабильно"
+		_happy_sub.add_theme_color_override("font_color", TEXT_MUTED)
+	else:
+		_happy_sub.text = "Несчастны"
+		_happy_sub.add_theme_color_override("font_color", TEXT_NEG)
+
+	_traffic_val.text = "%d%%" % int(metrics.traffic_load)
+	if int(metrics.congested_roads) > 0:
+		_traffic_sub.text = "%d в пробках" % int(metrics.congested_roads)
+		_traffic_sub.add_theme_color_override("font_color", TEXT_WARN)
+	else:
+		_traffic_sub.text = "Свободно"
+		_traffic_sub.add_theme_color_override("font_color", TEXT_POS)
+
+	_services_val.text = "%d%% / %d%%" % [int(metrics.power_coverage), int(metrics.clinic_coverage)]
+	if int(metrics.power_demand) > int(metrics.power_capacity) or int(metrics.power_overloaded_zones) > 0:
+		_services_sub.text = "ПЕРЕГРУЗ ⚡ %d/%d" % [int(metrics.power_capacity), int(metrics.power_demand)]
+		_services_sub.add_theme_color_override("font_color", TEXT_NEG)
+	elif int(metrics.clinic_overloaded_zones) > 0:
+		_services_sub.text = "Клиники полны ✚"
+		_services_sub.add_theme_color_override("font_color", TEXT_WARN)
+	else:
+		_services_sub.text = "безраб. %d%% · %d/%d" % [int(metrics.unemployment), int(metrics.power_capacity), int(metrics.power_demand)]
+		_services_sub.add_theme_color_override("font_color", TEXT_MUTED)
+
+	_set_demand_bar("R", int(demand.residential))
+	_set_demand_bar("C", int(demand.commercial))
+	_set_demand_bar("I", int(demand.industrial))
+
+	# Speed buttons
+	var cur_spd: int = 0 if bool(state.paused) else int(state.sim_speed)
+	for s_key in _speed_buttons.keys():
+		var sb: Button = _speed_buttons[s_key]
+		sb.button_pressed = (int(s_key) == cur_spd)
+
+	# Overlay buttons & legend
+	var cur_ov: String = str(state.overlay)
+	for o_key in _overlay_buttons.keys():
+		var ob: Button = _overlay_buttons[o_key]
+		ob.button_pressed = (str(o_key) == cur_ov)
+	var leg := _overlay_legend_text(cur_ov)
+	_overlay_legend.text = leg
+	_overlay_legend.visible = not leg.is_empty()
+
+	# Goal progress & recent log
+	var goal := Sim.get_goal_progress(city)
+	_goal_title.text = str(goal.current_title)
+	if goal.next != null:
+		var nx: Dictionary = goal.next
+		_goal_next.text = "→ %s" % str(nx.title)
+		_goal_note.text = "Цель: %d (сейчас %d) — грант $%d" % [int(nx.population), int(goal.population), int(nx.grant)]
+	else:
+		_goal_next.text = "максимум"
+		_goal_note.text = "Все статусы достигнуты!"
+	_goal_bar.value = float(goal.progress) * 100.0
+
+	var elog: Array = city.get("event_log", [])
+	var log_lines: Array = []
+	for i in range(elog.size() - 1, maxi(-1, elog.size() - 4), -1):
+		log_lines.append("• " + str((elog[i] as Dictionary).get("text", "")))
+	_event_log_label.text = "\n".join(log_lines)
+
+	# Tools
+	var cur_tool: String = str(state.tool)
+	for t_key in _tool_buttons.keys():
+		var tb: Button = _tool_buttons[t_key]
+		tb.button_pressed = (str(t_key) == cur_tool)
+	var tmeta: Dictionary = Constants.TOOL_META.get(cur_tool, {})
+	if not tmeta.is_empty():
+		_tool_hint.text = "%s · ПКМ: орбита · WASD/СКМ: панорама · Колесо: зум · T/H/P/V: слои · M: +1 мес" % str(tmeta.get("description", ""))
+
+	# Status toast
+	var smsg: String = str(state.status_msg)
+	_status_label.text = smsg
+	_status_label.visible = not smsg.is_empty()
+
+	# Budget modal values
+	if _tax_slider != null:
+		_tax_slider.set_value_no_signal(float(int(city.tax_rate)))
+		_tax_val_label.text = "%d%%" % int(city.tax_rate)
+		(_bud_labels["res"] as Label).text = "$%d" % int(budget.residential_tax)
+		(_bud_labels["com"] as Label).text = "$%d" % int(budget.commercial_tax)
+		(_bud_labels["ind"] as Label).text = "$%d" % int(budget.industrial_tax)
+		(_bud_labels["rev"] as Label).text = "$%d" % int(budget.total_revenue)
+		(_bud_labels["road"] as Label).text = "$%d" % int(budget.road_upkeep)
+		(_bud_labels["park"] as Label).text = "$%d" % int(budget.park_upkeep)
+		(_bud_labels["srv"] as Label).text = "$%d" % int(budget.service_upkeep)
+		(_bud_labels["debt"] as Label).text = "$%d" % int(budget.debt_interest)
+		(_bud_labels["upkeep"] as Label).text = "$%d" % int(budget.total_upkeep)
+		var nl: Label = _bud_labels["net"]
+		nl.text = "%s$%d/мес" % ["+" if net >= 0 else "", net]
+		nl.add_theme_color_override("font_color", TEXT_POS if net >= 0 else TEXT_NEG)
+
+	_update_inspector(city, state)
+	_sync_event_modal(city)
+
+
+func _sync_event_modal(city: Dictionary) -> void:
+	var ev_var: Variant = Sim.get_pending_event(city)
+	if ev_var == null:
+		_modal_event.visible = false
+		_event_shown_id = ""
+		return
+	var ev: Dictionary = ev_var
+	var eid: String = str(ev.id)
+	if _modal_event.visible and _event_shown_id == eid:
+		return
+	_event_shown_id = eid
+	_event_heading.text = str(ev.title)
+	_event_text.text = str(ev.text)
+	for c in _event_choices_box.get_children():
+		c.queue_free()
+	var choices: Array = ev.choices
+	for i in range(choices.size()):
+		var ch: Dictionary = choices[i]
+		var idx: int = i
+		var cb := _btn(str(ch.label), 12)
+		cb.pressed.connect(func() -> void: event_choice_selected.emit(idx))
+		_event_choices_box.add_child(cb)
+	_modal_event.visible = true

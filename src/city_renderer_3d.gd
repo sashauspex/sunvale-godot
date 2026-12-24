@@ -66,6 +66,7 @@ var camera: Camera3D
 
 var diorama_root: Node3D
 var tiles_root: Node3D
+var overlay_root: Node3D
 var cars_root: Node3D
 var cursor_root: Node3D
 
@@ -116,6 +117,10 @@ func _ready() -> void:
 	tiles_root = Node3D.new()
 	tiles_root.name = "TilesRoot"
 	add_child(tiles_root)
+
+	overlay_root = Node3D.new()
+	overlay_root.name = "OverlayRoot"
+	add_child(overlay_root)
 
 	cars_root = Node3D.new()
 	cars_root.name = "CarsRoot"
@@ -1394,3 +1399,107 @@ func update_cursor_and_previews(city: Dictionary, state: Dictionary) -> void:
 			_add_box(cursor_root, Vector3(TILE_SIZE * 0.94, 0.09, 0.09), Vector3(cx, 0.06, cz + half), _radius_mat)
 			_add_box(cursor_root, Vector3(0.09, 0.09, TILE_SIZE * 0.94), Vector3(cx - half, 0.06, cz), _radius_mat)
 			_add_box(cursor_root, Vector3(0.09, 0.09, TILE_SIZE * 0.94), Vector3(cx + half, 0.06, cz), _radius_mat)
+
+
+func _get_overlay_mat(key: String, col: Color) -> StandardMaterial3D:
+	if _mat_cache.has(key):
+		return _mat_cache[key]
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = col
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_mat_cache[key] = mat
+	return mat
+
+
+func update_overlay(city: Dictionary, overlay_id: String) -> void:
+	if overlay_root == null:
+		return
+	for c in overlay_root.get_children():
+		c.queue_free()
+
+	if overlay_id == Constants.OVERLAYS.NONE:
+		return
+
+	var w: int = int(city.width)
+	var h: int = int(city.height)
+	for y in range(h):
+		for x in range(w):
+			var tile: Dictionary = city.grid[y][x]
+			var cx: float = (float(x) + 0.5) * TILE_SIZE
+			var cz: float = (float(y) + 0.5) * TILE_SIZE
+
+			if overlay_id == Constants.OVERLAYS.TRAFFIC:
+				if not CityState.is_road_like(tile):
+					continue
+				var ratio: float = float(tile.traffic) / float(Constants.ROAD_CAPACITY)
+				var col: Color
+				var key: String
+				if not bool(tile.connected):
+					col = Color(0.55, 0.55, 0.58, 0.62)
+					key = "ov_tr_off"
+				elif ratio >= 0.85:
+					col = Color(0.86, 0.25, 0.22, 0.72)
+					key = "ov_tr_hi"
+				elif ratio >= 0.50:
+					col = Color(0.88, 0.64, 0.24, 0.66)
+					key = "ov_tr_mid"
+				else:
+					col = Color(0.28, 0.68, 0.45, 0.56)
+					key = "ov_tr_lo"
+				var py: float = 0.26 if tile.type == Constants.TILE_TYPE.BRIDGE else 0.10
+				_add_box(overlay_root, Vector3(TILE_SIZE * 0.82, 0.05, TILE_SIZE * 0.82), Vector3(cx, py, cz), _get_overlay_mat(key, col))
+
+			elif overlay_id == Constants.OVERLAYS.HAPPINESS:
+				if (
+					tile.type != Constants.TILE_TYPE.RESIDENTIAL
+					and tile.type != Constants.TILE_TYPE.COMMERCIAL
+					and tile.type != Constants.TILE_TYPE.INDUSTRIAL
+				):
+					continue
+				var hap: int = int(tile.happiness)
+				var hcol: Color
+				var hkey: String
+				if hap >= 70:
+					hcol = Color(0.28, 0.68, 0.44, 0.58)
+					hkey = "ov_hap_hi"
+				elif hap >= 45:
+					hcol = Color(0.84, 0.68, 0.28, 0.58)
+					hkey = "ov_hap_mid"
+				else:
+					hcol = Color(0.82, 0.27, 0.24, 0.66)
+					hkey = "ov_hap_lo"
+				_add_box(overlay_root, Vector3(TILE_SIZE * 0.90, 0.07, TILE_SIZE * 0.90), Vector3(cx, 0.06, cz), _get_overlay_mat(hkey, hcol))
+				var bar_h: float = 0.25 + float(hap) / 100.0 * 1.4
+				_add_box(overlay_root, Vector3(0.24, bar_h, 0.24), Vector3(cx, 0.95 + bar_h * 0.5, cz), _get_overlay_mat(hkey, hcol))
+
+			elif overlay_id == Constants.OVERLAYS.POLLUTION:
+				var pol: float = float(tile.pollution)
+				if pol < 0.5:
+					continue
+				var strength: float = clampf(pol / 24.0, 0.15, 1.0)
+				var bucket: int = int(roundf(strength * 4.0))
+				var pcol := Color(0.56, 0.42, 0.28, 0.20 + float(bucket) * 0.13)
+				var ph: float = 0.08 + strength * 0.85
+				_add_box(overlay_root, Vector3(TILE_SIZE * 0.94, ph, TILE_SIZE * 0.94), Vector3(cx, ph * 0.5 + 0.04, cz), _get_overlay_mat("ov_pol_%d" % bucket, pcol))
+
+			elif overlay_id == Constants.OVERLAYS.SERVICES:
+				if bool(tile.power_overload):
+					_add_box(overlay_root, Vector3(TILE_SIZE * 0.92, 0.08, TILE_SIZE * 0.92), Vector3(cx, 0.06, cz), _get_overlay_mat("ov_srv_pover", Color(0.88, 0.24, 0.22, 0.64)))
+				elif bool(tile.clinic_overload):
+					_add_box(overlay_root, Vector3(TILE_SIZE * 0.92, 0.08, TILE_SIZE * 0.92), Vector3(cx, 0.06, cz), _get_overlay_mat("ov_srv_cover", Color(0.82, 0.35, 0.48, 0.62)))
+				elif bool(tile.powered) and bool(tile.clinic_covered):
+					_add_box(overlay_root, Vector3(TILE_SIZE * 0.92, 0.06, TILE_SIZE * 0.92), Vector3(cx, 0.05, cz), _get_overlay_mat("ov_srv_both", Color(0.28, 0.66, 0.68, 0.46)))
+				elif bool(tile.powered):
+					_add_box(overlay_root, Vector3(TILE_SIZE * 0.92, 0.06, TILE_SIZE * 0.92), Vector3(cx, 0.05, cz), _get_overlay_mat("ov_srv_pwr", Color(0.88, 0.72, 0.30, 0.42)))
+				elif bool(tile.clinic_covered):
+					_add_box(overlay_root, Vector3(TILE_SIZE * 0.92, 0.06, TILE_SIZE * 0.92), Vector3(cx, 0.05, cz), _get_overlay_mat("ov_srv_cln", Color(0.32, 0.64, 0.78, 0.42)))
+
+				if tile.type == Constants.TILE_TYPE.POWER or tile.type == Constants.TILE_TYPE.CLINIC:
+					var cap: int = maxi(1, int(tile.service_capacity))
+					var load_ratio: float = clampf(float(tile.service_load) / float(cap), 0.0, 1.0)
+					var over: bool = bool(tile.service_overloaded)
+					var bcol := Color(0.88, 0.25, 0.22, 0.85) if over else Color(0.32, 0.78, 0.56, 0.85)
+					var bh: float = 0.3 + load_ratio * 1.4
+					_add_box(overlay_root, Vector3(0.28, bh, 0.28), Vector3(cx + 0.65, 0.1 + bh * 0.5, cz - 0.65), _get_overlay_mat("ov_srv_bar_%s" % ("o" if over else "k"), bcol))
