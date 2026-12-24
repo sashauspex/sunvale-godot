@@ -81,6 +81,10 @@ var overlay_root: Node3D
 var cars_root: Node3D
 var transit_root: Node3D
 var people_root: Node3D
+var boats_root: Node3D
+var birds_root: Node3D
+var scaffolds_root: Node3D
+var fx_root: Node3D
 var cursor_root: Node3D
 
 # Orbit / Pan / Zoom camera rig state
@@ -91,11 +95,19 @@ var cam_distance: float = 14.5
 
 var _tile_nodes: Array = []
 var _tile_sigs: Array = []
+var _tile_levels: Array = []
+var _initial_sync_done: bool = false
 
 var _turbine_rotors: Array = []
 var _smoke_puffs: Array = []
 var _fountain_jets: Array = []
 var _alert_beacons: Array = []
+var _river_path: Array = []
+var _river_boats: Array = []
+var _birds: Array = []
+var _active_scaffolds: Array = []
+var _firework_bursts: Array = []
+var _cloud_shadow_mesh: MeshInstance3D
 
 var cars: Array = []
 var _car_nodes: Array = []
@@ -178,11 +190,29 @@ func _ready() -> void:
 	people_root.name = "PeopleRoot"
 	add_child(people_root)
 
+	boats_root = Node3D.new()
+	boats_root.name = "BoatsRoot"
+	add_child(boats_root)
+
+	birds_root = Node3D.new()
+	birds_root.name = "BirdsRoot"
+	add_child(birds_root)
+
+	scaffolds_root = Node3D.new()
+	scaffolds_root.name = "ScaffoldsRoot"
+	add_child(scaffolds_root)
+
+	fx_root = Node3D.new()
+	fx_root.name = "FxRoot"
+	add_child(fx_root)
+
 	cursor_root = Node3D.new()
 	cursor_root.name = "CursorRoot"
 	add_child(cursor_root)
 
 	_setup_ambient_particles()
+	_setup_cloud_shadows()
+	_setup_birds()
 	_apply_camera_transform()
 
 
@@ -814,6 +844,213 @@ func _setup_ambient_particles() -> void:
 	add_child(_ambient_particles)
 
 
+func _setup_cloud_shadows() -> void:
+	# Soft moving cloud shadow patches drifting smoothly across the valley ground
+	var shadow_shader := Shader.new()
+	shadow_shader.code = """
+shader_type spatial;
+render_mode blend_mix, depth_draw_never, unshaded, cull_back;
+
+varying vec2 v_xz;
+
+void vertex() {
+	v_xz = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
+}
+
+void fragment() {
+	float t = TIME * 0.08;
+	vec2 p = v_xz * 0.055 + vec2(t, t * 0.42);
+	float n1 = sin(p.x * 2.1 + cos(p.y * 1.7)) * cos(p.y * 1.8 - p.x * 0.9);
+	float n2 = sin(p.x * 3.8 - p.y * 2.5 + t * 0.6);
+	float mask = smoothstep(0.28, 0.78, n1 * 0.65 + n2 * 0.35);
+	ALBEDO = vec3(0.14, 0.16, 0.22);
+	ALPHA = mask * 0.11;
+}
+"""
+	var smat := ShaderMaterial.new()
+	smat.shader = shadow_shader
+	_cloud_shadow_mesh = MeshInstance3D.new()
+	_cloud_shadow_mesh.name = "CloudShadowPlane"
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(float(Constants.GRID_WIDTH) * TILE_SIZE, float(Constants.GRID_HEIGHT) * TILE_SIZE)
+	_cloud_shadow_mesh.mesh = pm
+	_cloud_shadow_mesh.material_override = smat
+	_cloud_shadow_mesh.position = Vector3(float(Constants.GRID_WIDTH) * TILE_SIZE * 0.5, 0.014, float(Constants.GRID_HEIGHT) * TILE_SIZE * 0.5)
+	_cloud_shadow_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_cloud_shadow_mesh)
+
+
+func _setup_birds() -> void:
+	if birds_root == null:
+		return
+	for c in birds_root.get_children():
+		c.queue_free()
+	_birds.clear()
+	var bird_mat := _get_mat("bird_body", Color("#e5dfd3"), 0.7)
+	var wing_mat := _get_mat("bird_wing", Color("#5c5a57"), 0.8)
+	var center := Vector3(float(Constants.GRID_WIDTH) * TILE_SIZE * 0.5, 0.0, float(Constants.GRID_HEIGHT) * TILE_SIZE * 0.5)
+	for i in range(8):
+		var bird := Node3D.new()
+		_add_box(bird, Vector3(0.08, 0.05, 0.22), Vector3.ZERO, bird_mat)
+		var lw := Node3D.new()
+		lw.position = Vector3(-0.04, 0.01, 0.0)
+		_add_box(lw, Vector3(0.28, 0.022, 0.10), Vector3(-0.14, 0.0, 0.0), wing_mat)
+		bird.add_child(lw)
+		var rw := Node3D.new()
+		rw.position = Vector3(0.04, 0.01, 0.0)
+		_add_box(rw, Vector3(0.28, 0.022, 0.10), Vector3(0.14, 0.0, 0.0), wing_mat)
+		bird.add_child(rw)
+		birds_root.add_child(bird)
+		_birds.append({
+			"node": bird,
+			"lw": lw,
+			"rw": rw,
+			"center": center + Vector3(float((i * 7) % 10 - 5) * 1.4, 0.0, float((i * 5) % 8 - 4) * 1.2),
+			"radius": 9.0 + float((i * 3) % 7) * 2.1,
+			"alt": 7.5 + float(i % 4) * 1.6,
+			"speed": 0.16 + float(i % 3) * 0.045,
+			"phase": float(i) * TAU / 8.0,
+			"flap_speed": 5.5 + float(i % 3) * 1.2,
+		})
+
+
+func _build_river_boats(city: Dictionary) -> void:
+	if boats_root == null:
+		return
+	for c in boats_root.get_children():
+		c.queue_free()
+	_river_boats.clear()
+	_river_path.clear()
+
+	var w: int = int(city.width)
+	var h: int = int(city.height)
+	for y in range(h):
+		var sum_x: float = 0.0
+		var cnt: int = 0
+		for x in range(w):
+			var t: Dictionary = city.grid[y][x]
+			if t.terrain == Constants.TERRAIN.WATER:
+				sum_x += float(x)
+				cnt += 1
+		if cnt > 0:
+			var avg_x: float = sum_x / float(cnt)
+			_river_path.append(Vector3((avg_x + 0.5) * TILE_SIZE, -0.10, (float(y) + 0.5) * TILE_SIZE))
+
+	if _river_path.size() < 3:
+		return
+
+	var hull_colors := [Color("#6e4933"), Color("#5c4435"), Color("#755842")]
+	var cargo_mat := _get_mat("boat_cargo", Color("#c2b090"), 0.88)
+	var wake_mat := _get_mat("boat_wake", Color(0.90, 0.92, 0.90, 0.36), 0.4)
+	wake_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+	# Low-profile wooden river skiffs/barges so they glide cleanly underneath arched bridges
+	for bi in range(3):
+		var boat := Node3D.new()
+		var hull_mat := _get_mat("boat_hull_%d" % bi, hull_colors[bi % hull_colors.size()], 0.80)
+		_add_box(boat, Vector3(0.42, 0.11, 0.92), Vector3(0.0, 0.02, 0.0), hull_mat)
+		_add_box(boat, Vector3(0.28, 0.10, 0.34), Vector3(0.0, 0.10, -0.10), cargo_mat)
+		_add_sphere(boat, 0.06, Vector3(0.0, 0.13, 0.24), _get_mat("boat_person", Color("#5d6d7e"), 0.85))
+		_add_box(boat, Vector3(0.32, 0.015, 0.65), Vector3(0.0, -0.025, -0.78), wake_mat)
+		boats_root.add_child(boat)
+		_river_boats.append({
+			"node": boat,
+			"t": float(bi) / 3.0,
+			"speed": 0.045 + float(bi % 2) * 0.015,
+			"phase": float(bi) * 2.1,
+		})
+
+
+func _spawn_construction_scaffold(x: int, y: int, new_level: int) -> void:
+	if scaffolds_root == null:
+		return
+	var sc := Node3D.new()
+	sc.position = Vector3((float(x) + 0.5) * TILE_SIZE, 0.0, (float(y) + 0.5) * TILE_SIZE)
+	var wood_mat := _get_mat("scaf_wood", Color("#9a7e56"), 0.88)
+	var steel_mat := _get_mat("scaf_steel", Color("#c29b50"), 0.55, 0.30)
+	var h_sc: float = 0.85 + float(new_level) * 0.42
+	var half: float = 0.86
+	for sx in [-half, half]:
+		for sz in [-half, half]:
+			_add_cyl(sc, 0.025, 0.028, h_sc, Vector3(sx, h_sc * 0.5, sz), wood_mat, 6)
+	for lvl_y in [0.35, h_sc * 0.72]:
+		_add_box(sc, Vector3(half * 2.0, 0.04, 0.06), Vector3(0.0, lvl_y, half), wood_mat)
+		_add_box(sc, Vector3(half * 2.0, 0.04, 0.06), Vector3(0.0, lvl_y, -half), wood_mat)
+		_add_box(sc, Vector3(0.06, 0.04, half * 2.0), Vector3(half, lvl_y, 0.0), wood_mat)
+		_add_box(sc, Vector3(0.06, 0.04, half * 2.0), Vector3(-half, lvl_y, 0.0), wood_mat)
+
+	var jib: Node3D = null
+	if new_level >= 2:
+		var crane_h: float = h_sc + 0.95
+		_add_box(sc, Vector3(0.10, crane_h, 0.10), Vector3(0.74, crane_h * 0.5, -0.74), steel_mat)
+		jib = Node3D.new()
+		jib.position = Vector3(0.74, crane_h, -0.74)
+		_add_box(jib, Vector3(1.55, 0.08, 0.08), Vector3(-0.35, 0.0, 0.0), steel_mat)
+		_add_box(jib, Vector3(0.20, 0.18, 0.16), Vector3(0.32, 0.0, 0.0), _get_mat("crane_wt", Color("#5c5e62"), 0.8))
+		sc.add_child(jib)
+
+	scaffolds_root.add_child(sc)
+	_active_scaffolds.append({
+		"node": sc,
+		"jib": jib,
+		"time_left": 10.0,
+		"total": 10.0,
+		"phase": float(x + y) * 0.7,
+	})
+
+
+func trigger_milestone_fireworks(city: Dictionary) -> void:
+	if fx_root == null:
+		return
+	var sum := Vector2.ZERO
+	var count := 0
+	for y in range(int(city.height)):
+		for x in range(int(city.width)):
+			var t: Dictionary = city.grid[y][x]
+			if t.type != Constants.TILE_TYPE.EMPTY:
+				sum += Vector2(float(x), float(y))
+				count += 1
+	var center := Vector2(float(city.width) * 0.35, float(city.height) * 0.5)
+	if count > 0:
+		center = sum / float(count)
+	var base_pos := Vector3((center.x + 0.5) * TILE_SIZE, 5.2, (center.y + 0.5) * TILE_SIZE)
+	var burst_colors := [Color("#e8c47a"), Color("#d49a9e"), Color("#e6aa6e")]
+	var offsets := [Vector3(0.0, 0.4, 0.0), Vector3(-2.6, 1.1, 1.4), Vector3(2.4, 0.8, -1.5)]
+	for bi in range(3):
+		var cp := CPUParticles3D.new()
+		cp.one_shot = true
+		cp.explosiveness = 0.92
+		cp.amount = 36
+		cp.lifetime = 1.8
+		cp.position = base_pos + offsets[bi]
+		cp.direction = Vector3(0.0, 1.0, 0.0)
+		cp.spread = 180.0
+		cp.gravity = Vector3(0.0, -2.4, 0.0)
+		cp.initial_velocity_min = 2.2
+		cp.initial_velocity_max = 4.6
+		var sp_mesh := SphereMesh.new()
+		sp_mesh.radius = 0.09
+		sp_mesh.height = 0.18
+		sp_mesh.radial_segments = 4
+		sp_mesh.rings = 3
+		var sp_mat := StandardMaterial3D.new()
+		sp_mat.albedo_color = burst_colors[bi]
+		sp_mat.emission_enabled = true
+		sp_mat.emission = burst_colors[bi]
+		sp_mat.emission_energy_multiplier = 2.6
+		sp_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		sp_mesh.material = sp_mat
+		cp.mesh = sp_mesh
+		cp.emitting = false
+		fx_root.add_child(cp)
+		_firework_bursts.append({
+			"node": cp,
+			"delay": float(bi) * 0.55,
+			"started": false,
+			"time_left": 3.2 + float(bi) * 0.55,
+		})
+
+
 func set_quality_level(level: int) -> void:
 	_quality_level = clampi(level, 0, 2)
 	if sun_light != null:
@@ -826,6 +1063,8 @@ func set_quality_level(level: int) -> void:
 	if _ambient_particles != null:
 		_ambient_particles.emitting = (_quality_level >= 2)
 		_ambient_particles.visible = (_quality_level >= 2)
+	if _cloud_shadow_mesh != null:
+		_cloud_shadow_mesh.visible = (_quality_level >= 1)
 	_max_people_cap = 24 if _quality_level == 0 else (48 if _quality_level == 1 else 72)
 	var vp := get_viewport()
 	if vp != null:
@@ -974,6 +1213,16 @@ func rebuild_city(city: Dictionary) -> void:
 	people.clear()
 	_people_nodes.clear()
 
+	if scaffolds_root != null:
+		for c in scaffolds_root.get_children():
+			c.queue_free()
+	_active_scaffolds.clear()
+
+	if fx_root != null:
+		for c in fx_root.get_children():
+			c.queue_free()
+	_firework_bursts.clear()
+
 	_turbine_rotors.clear()
 	_smoke_puffs.clear()
 	_fountain_jets.clear()
@@ -982,21 +1231,28 @@ func rebuild_city(city: Dictionary) -> void:
 	_season_garlands.clear()
 
 	_build_diorama_base(city)
+	_build_river_boats(city)
 
 	var w: int = int(city.width)
 	var h: int = int(city.height)
 	_tile_nodes.clear()
 	_tile_sigs.clear()
+	_tile_levels.clear()
+	_initial_sync_done = false
 	for y in range(h):
 		var row_nodes: Array = []
 		var row_sigs: Array = []
+		var row_lvls: Array = []
 		for x in range(w):
 			row_nodes.append(null)
 			row_sigs.append("")
+			row_lvls.append(-1)
 		_tile_nodes.append(row_nodes)
 		_tile_sigs.append(row_sigs)
+		_tile_levels.append(row_lvls)
 
 	sync_city_tiles(city)
+	_initial_sync_done = true
 
 
 func _build_diorama_base(city: Dictionary) -> void:
@@ -1168,6 +1424,13 @@ func sync_city_tiles(city: Dictionary) -> void:
 		for x in range(w):
 			var sig := _compute_tile_sig(city, x, y)
 			if sig != str(_tile_sigs[y][x]):
+				var td: Dictionary = city.grid[y][x]
+				var new_lvl: int = int(td.level)
+				var prev_lvl: int = int(_tile_levels[y][x])
+				var is_zone: bool = td.type in [Constants.TILE_TYPE.RESIDENTIAL, Constants.TILE_TYPE.COMMERCIAL, Constants.TILE_TYPE.INDUSTRIAL]
+				if _initial_sync_done and is_zone and new_lvl >= 1 and prev_lvl >= 0 and new_lvl > prev_lvl:
+					_spawn_construction_scaffold(x, y, new_lvl)
+				_tile_levels[y][x] = new_lvl if is_zone else -1
 				_tile_sigs[y][x] = sig
 				if _tile_nodes[y][x] != null:
 					(_tile_nodes[y][x] as Node3D).queue_free()
@@ -2244,14 +2507,14 @@ func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
 					car.ty = int(next_tile.y)
 
 		var cnode: Node3D = _car_nodes[i]
-		cnode.visible = float(car.progress) >= 0.0
+		cnode.visible = float(car.progress) >= -16.0
 		var p0 := Vector3((float(car.x) + 0.5) * TILE_SIZE, 0.0, (float(car.y) + 0.5) * TILE_SIZE)
 		var p1 := Vector3((float(car.tx) + 0.5) * TILE_SIZE, 0.0, (float(car.ty) + 0.5) * TILE_SIZE)
 		var pos := p0.lerp(p1, float(car.progress))
 		var target_tile: Variant = CityState.get_tile(city, int(car.tx), int(car.ty))
 		var y_from: float = 0.22 if tile.type == Constants.TILE_TYPE.BRIDGE else 0.06
 		var y_to: float = 0.22 if (target_tile != null and target_tile.type == Constants.TILE_TYPE.BRIDGE) else 0.06
-		pos.y = lerpf(y_from, y_to, maxf(0.0, float(car.progress)))
+		pos.y = lerpf(y_from, y_to, clampf(float(car.progress), 0.0, 1.0))
 
 		var dir := p1 - p0
 		if dir.length_squared() > 0.001:
@@ -2431,6 +2694,85 @@ func update_animations(dt: float, paused: bool, time_sec: float) -> void:
 	if _story_boat != null and is_instance_valid(_story_boat):
 		_story_boat.position.y = _boat_base_y + sin(time_sec * 1.6) * 0.035
 		_story_boat.rotation.z = sin(time_sec * 1.1) * 0.06
+
+	# Sailing river boats gliding smoothly downstream along river centerline
+	if _river_path.size() >= 3:
+		var seg_count: int = _river_path.size() - 1
+		for rb in _river_boats:
+			var bnode: Node3D = rb.node
+			if not is_instance_valid(bnode):
+				continue
+			if not paused:
+				rb.t = fposmod(float(rb.t) + dt * float(rb.speed), 1.0)
+			var f_idx: float = float(rb.t) * float(seg_count)
+			var i0: int = clampi(int(floor(f_idx)), 0, seg_count - 1)
+			var frac: float = f_idx - float(i0)
+			var p0: Vector3 = _river_path[i0]
+			var p1: Vector3 = _river_path[i0 + 1]
+			var bpos := p0.lerp(p1, frac)
+			bpos.y += sin(time_sec * 2.2 + float(rb.phase)) * 0.018
+			bnode.position = bpos
+			bnode.rotation.y = atan2(p1.x - p0.x, p1.z - p0.z)
+			bnode.rotation.z = sin(time_sec * 1.7 + float(rb.phase)) * 0.045
+
+	# Flocking soaring birds with wing flapping
+	for bd in _birds:
+		var bird: Node3D = bd.node
+		if not is_instance_valid(bird):
+			continue
+		var ang: float = time_sec * float(bd.speed) + float(bd.phase)
+		var rad: float = float(bd.radius)
+		var ctr: Vector3 = bd.center
+		var bx: float = ctr.x + cos(ang) * rad
+		var bz: float = ctr.z + sin(ang) * rad * 0.78
+		var by: float = float(bd.alt) + sin(ang * 2.0) * 0.55
+		bird.position = Vector3(bx, by, bz)
+		var vx: float = -sin(ang) * rad
+		var vz: float = cos(ang) * rad * 0.78
+		bird.rotation.y = atan2(vx, vz)
+		bird.rotation.z = 0.22
+		var flap: float = sin(time_sec * float(bd.flap_speed) + float(bd.phase)) * 0.52
+		var lw: Node3D = bd.lw
+		var rw: Node3D = bd.rw
+		if is_instance_valid(lw) and is_instance_valid(rw):
+			lw.rotation.z = flap
+			rw.rotation.z = -flap
+
+	# Temporary construction scaffolds & rotating jib cranes during zone growth
+	for si in range(_active_scaffolds.size() - 1, -1, -1):
+		var sc: Dictionary = _active_scaffolds[si]
+		var snode: Node3D = sc.node
+		if not is_instance_valid(snode):
+			_active_scaffolds.remove_at(si)
+			continue
+		if not paused:
+			sc.time_left = float(sc.time_left) - dt
+		var left: float = float(sc.time_left)
+		var jib_var: Variant = sc.jib
+		if jib_var != null and is_instance_valid(jib_var):
+			(jib_var as Node3D).rotation.y = sin(time_sec * 0.8 + float(sc.phase)) * 1.15
+		if left < 1.5:
+			var shrink: float = maxf(0.05, left / 1.5)
+			snode.scale = Vector3(1.0, shrink, 1.0)
+		if left <= 0.0:
+			snode.queue_free()
+			_active_scaffolds.remove_at(si)
+
+	# Milestone fireworks particle bursts
+	for fi in range(_firework_bursts.size() - 1, -1, -1):
+		var fw: Dictionary = _firework_bursts[fi]
+		var fnode: CPUParticles3D = fw.node
+		if not is_instance_valid(fnode):
+			_firework_bursts.remove_at(fi)
+			continue
+		fw.delay = float(fw.delay) - dt
+		fw.time_left = float(fw.time_left) - dt
+		if not bool(fw.started) and float(fw.delay) <= 0.0:
+			fw.started = true
+			fnode.emitting = true
+		if float(fw.time_left) <= 0.0:
+			fnode.queue_free()
+			_firework_bursts.remove_at(fi)
 
 
 func update_cursor_and_previews(city: Dictionary, state: Dictionary) -> void:

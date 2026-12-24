@@ -185,6 +185,7 @@ func _advance_month() -> void:
 	var ms_arr: Array = city.get("completed_milestones", [])
 	if ms_arr.size() > _known_milestones:
 		_known_milestones = ms_arr.size()
+		renderer.trigger_milestone_fireworks(city)
 		var elog: Array = city.get("event_log", [])
 		if not elog.is_empty():
 			_show_status(str((elog[elog.size() - 1] as Dictionary).get("text", "")))
