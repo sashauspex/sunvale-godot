@@ -452,6 +452,34 @@ func _build_diorama_base(city: Dictionary) -> void:
 	sea_plane.position = Vector3(world_w * 0.5, -2.02, world_h * 0.5)
 	diorama_root.add_child(sea_plane)
 
+	# Regional road continues beyond the west edge to the outside world:
+	# asphalt strip leaving the diorama + road sign, so the main street
+	# visibly comes from somewhere and goes somewhere.
+	var oc: Variant = city.get("outside_connection", null)
+	if oc != null:
+		var road_z: float = (float(oc.y) + 0.5) * TILE_SIZE
+		var asphalt := _get_mat("outside_asphalt", Color("#4c4f52"), 0.9)
+		var stripe := _get_mat("outside_stripe", Color("#e8d9ae"), 0.6)
+		_add_box(diorama_root, Vector3(16.0, 0.10, 2.12), Vector3(-8.0, -0.02, road_z), asphalt)
+		for i in range(7):
+			_add_box(diorama_root, Vector3(1.1, 0.04, 0.14), Vector3(-1.2 - float(i) * 2.2, 0.05, road_z), stripe)
+		# Sign post + board at the edge, facing the town
+		var post_mat := _get_mat("sign_post", Color("#6e6259"), 0.7)
+		var board_mat := _get_mat("sign_board", Color("#2e5e4e"), 0.55)
+		_add_cyl(diorama_root, 0.05, 0.05, 1.7, Vector3(0.55, 0.85, road_z - 1.45), post_mat, 8)
+		_add_box(diorama_root, Vector3(0.08, 0.62, 2.5), Vector3(0.55, 1.72, road_z - 1.45), board_mat)
+		var label := Label3D.new()
+		label.text = "\u2190 Внешний мир"
+		label.font_size = 96
+		label.pixel_size = 0.0042
+		label.modulate = Color("#f5f1e6")
+		label.outline_size = 8
+		label.outline_modulate = Color(0, 0, 0, 0.55)
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.no_depth_test = true
+		label.position = Vector3(0.55, 1.72, road_z - 1.45)
+		diorama_root.add_child(label)
+
 
 func _compute_tile_sig(city: Dictionary, x: int, y: int) -> String:
 	var tile: Dictionary = city.grid[y][x]
@@ -1177,19 +1205,31 @@ func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
 	var pop: int = int(city.metrics.population)
 	var desired_cars: int = mini(55, maxi(2, int(round(float(pop) / 7.0)) + int(floor(float(roads.size()) / 4.0))))
 
+	var oc2: Variant = city.get("outside_connection", null)
 	while cars.size() < desired_cars:
-		var road: Dictionary = roads[_rng.randi_range(0, roads.size() - 1)]
-		var neighbors := _get_road_neighbors(city, int(road.x), int(road.y))
-		var target: Dictionary = neighbors[_rng.randi_range(0, neighbors.size() - 1)] if not neighbors.is_empty() else road
 		var col: Color = CAR_PALETTE[_rng.randi_range(0, CAR_PALETTE.size() - 1)]
-		cars.append({
-			"x": int(road.x),
-			"y": int(road.y),
-			"tx": int(target.x),
-			"ty": int(target.y),
-			"progress": _rng.randf(),
-			"speed": 0.9 + _rng.randf() * 0.6,
-		})
+		if oc2 != null and cars.size() % 2 == 0:
+			# Through traffic: enters from the outside world at the map edge
+			cars.append({
+				"x": int(oc2.x), "y": int(oc2.y),
+				"tx": int(oc2.x) + 1, "ty": int(oc2.y),
+				"progress": -_rng.randf() * 3.0,
+				"speed": 0.9 + _rng.randf() * 0.6,
+				"through": true,
+			})
+		else:
+			var road: Dictionary = roads[_rng.randi_range(0, roads.size() - 1)]
+			var neighbors := _get_road_neighbors(city, int(road.x), int(road.y))
+			var target: Dictionary = neighbors[_rng.randi_range(0, neighbors.size() - 1)] if not neighbors.is_empty() else road
+			cars.append({
+				"x": int(road.x),
+				"y": int(road.y),
+				"tx": int(target.x),
+				"ty": int(target.y),
+				"progress": _rng.randf(),
+				"speed": 0.9 + _rng.randf() * 0.6,
+				"through": false,
+			})
 		var cnode := _create_car_node(col)
 		cars_root.add_child(cnode)
 		_car_nodes.append(cnode)
@@ -1223,6 +1263,12 @@ func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
 				car.x = int(car.tx)
 				car.y = int(car.ty)
 				car.progress = 0.0
+				# Reached the edge heading out: leave the map, re-enter later
+				if oc2 != null and int(car.x) == int(oc2.x) and int(car.y) == int(oc2.y) and prev_x > int(car.x):
+					car.tx = int(oc2.x) + 1
+					car.ty = int(oc2.y)
+					car.progress = -1.0 - _rng.randf() * 3.0
+					continue
 
 				var neighbors := _get_road_neighbors(city, int(car.x), int(car.y))
 				if neighbors.is_empty():
@@ -1239,6 +1285,7 @@ func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
 					car.ty = int(next_tile.y)
 
 		var cnode: Node3D = _car_nodes[i]
+		cnode.visible = float(car.progress) >= 0.0
 		var p0 := Vector3((float(car.x) + 0.5) * TILE_SIZE, 0.0, (float(car.y) + 0.5) * TILE_SIZE)
 		var p1 := Vector3((float(car.tx) + 0.5) * TILE_SIZE, 0.0, (float(car.ty) + 0.5) * TILE_SIZE)
 		var pos := p0.lerp(p1, float(car.progress))

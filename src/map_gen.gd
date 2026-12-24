@@ -38,6 +38,7 @@ static func create_empty_tile(x: int, y: int, terrain: String = "grass", variant
 		"level": 0,
 		"growth": 0,
 		"connected": false,
+		"outside_connection": false,
 		"traffic": 0,
 		"pollution": 0.0,
 		"park_bonus": 0.0,

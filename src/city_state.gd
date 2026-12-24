@@ -100,6 +100,7 @@ static func create_city(
 		"event_count": 0,
 		"modifiers": [],
 		"event_log": [],
+		"outside_connection": null,
 	}
 
 	if starter:
@@ -113,11 +114,21 @@ static func seed_starter_hamlet(city: Dictionary) -> void:
 	var cx: int = int(floor(float(city.width) * 0.28))
 	var cy: int = int(floor(float(city.height) * 0.5))
 
-	for dx in range(-2, 4):
-		var t: Variant = get_tile(city, cx + dx, cy)
-		if t != null and t.terrain != Constants.TERRAIN.WATER:
-			t.terrain = Constants.TERRAIN.GRASS
-			t.type = Constants.TILE_TYPE.ROAD
+	# Main street continues west to the map edge: regional road to the
+	# outside world. A road must come from somewhere and go somewhere
+	# (owner feedback 2026-12-24) — no dead-end street in a vacuum.
+	for x in range(0, cx + 4):
+		var t: Variant = get_tile(city, x, cy)
+		if t != null:
+			if t.terrain == Constants.TERRAIN.WATER:
+				t.type = Constants.TILE_TYPE.BRIDGE
+			else:
+				t.terrain = Constants.TERRAIN.GRASS
+				t.type = Constants.TILE_TYPE.ROAD
+	var edge: Variant = get_tile(city, 0, cy)
+	if edge != null:
+		edge.outside_connection = true
+		city.outside_connection = {"x": 0, "y": cy, "dir": "west"}
 
 	var starter_buildings := [
 		{"x": cx - 1, "y": cy - 1, "type": Constants.TILE_TYPE.RESIDENTIAL, "level": 1},
@@ -156,6 +167,8 @@ static func can_place_tool(city: Dictionary, x: int, y: int, tool: String) -> Di
 		return {"ok": true, "reason": "", "cost": 0}
 
 	if tool == Constants.TOOLS.BULLDOZE:
+		if bool(tile.get("outside_connection", false)):
+			return {"ok": false, "reason": "Внешнее соединение снести нельзя — город отрежут от мира", "cost": 0}
 		var bcost: int = int(Constants.TOOL_META[Constants.TOOLS.BULLDOZE].cost)
 		if tile.type == Constants.TILE_TYPE.EMPTY and tile.terrain != Constants.TERRAIN.FOREST:
 			return {"ok": false, "reason": "Сносить нечего", "cost": 0}
@@ -264,10 +277,10 @@ static func recompute_basic_fields(city: Dictionary) -> void:
 
 			if tile.type == Constants.TILE_TYPE.ROAD:
 				road_count += 1
-				tile.connected = true
+				tile.connected = false
 			elif tile.type == Constants.TILE_TYPE.BRIDGE:
 				bridge_count += 1
-				tile.connected = true
+				tile.connected = false
 			elif tile.type != Constants.TILE_TYPE.EMPTY:
 				var has_road := false
 				for d in DIRS:
@@ -287,6 +300,42 @@ static func recompute_basic_fields(city: Dictionary) -> void:
 					industries.append(tile)
 			else:
 				tile.connected = false
+
+	# Design rule: a road network counts only if it reaches the outside
+	# connection at the map edge. BFS from the edge over road-like tiles;
+	# zones grow only with access to that connected network (stage 2 sim
+	# must enforce growth on tile.connected).
+	var oc: Variant = city.get("outside_connection", null)
+	if oc != null:
+		var queue: Array = [Vector2i(int(oc.x), int(oc.y))]
+		var seen := {}
+		while not queue.is_empty():
+			var cur: Vector2i = queue.pop_back()
+			var key := "%d,%d" % [cur.x, cur.y]
+			if seen.has(key):
+				continue
+			seen[key] = true
+			var ct: Variant = get_tile(city, cur.x, cur.y)
+			if not is_road_like(ct):
+				continue
+			ct.connected = true
+			for d in DIRS:
+				queue.append(Vector2i(cur.x + d.x, cur.y + d.y))
+	var unconnected := 0
+	for y2 in range(h):
+		for x2 in range(w):
+			var zt: Dictionary = grid[y2][x2]
+			if zt.type != Constants.TILE_TYPE.EMPTY and not is_road_like(zt):
+				var access := false
+				for d in DIRS:
+					var nb2: Variant = get_tile(city, x2 + d.x, y2 + d.y)
+					if is_road_like(nb2) and bool(nb2.connected):
+						access = true
+						break
+				zt.connected = access
+				if not access and zt.type in [Constants.TILE_TYPE.RESIDENTIAL, Constants.TILE_TYPE.COMMERCIAL, Constants.TILE_TYPE.INDUSTRIAL]:
+					unconnected += 1
+	city.metrics.unconnected_zones = unconnected
 
 	var power_radius: float = float(Constants.TOOL_META[Constants.TOOLS.POWER].radius) + 0.4
 	for plant in power_plants:
