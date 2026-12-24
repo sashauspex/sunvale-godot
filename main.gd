@@ -76,6 +76,14 @@ func _connect_hud_signals() -> void:
 	hud.fit_map_requested.connect(func() -> void: renderer.fit_to_city(city))
 	hud.zoom_requested.connect(func(factor: float) -> void: renderer.zoom_by(factor))
 	hud.event_choice_selected.connect(_on_event_choice_selected)
+	hud.quality_changed.connect(_on_quality_changed)
+
+
+func _on_quality_changed(level: int) -> void:
+	renderer.set_quality_level(level)
+	hud.set_vignette_visible(level >= 1)
+	var names := ["Низкое", "Среднее", "Высокое"]
+	_show_status("Качество графики: %s" % names[clampi(level, 0, 2)])
 
 
 func _process(delta: float) -> void:
