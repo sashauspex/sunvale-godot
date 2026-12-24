@@ -1,0 +1,44 @@
+name: Deploy Sunvale Godot to Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot 4.8 and templates
+        run: |
+          curl -L -o godot.zip https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip
+          unzip -q godot.zip && chmod +x Godot_v4.8-stable_linux.x86_64
+          curl -L -o templates.tpz https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz
+          mkdir -p ~/.local/share/godot/export_templates/4.8.stable
+          unzip -q -o templates.tpz -d /tmp/tpz
+          cp /tmp/tpz/templates/version.txt ~/.local/share/godot/export_templates/4.8.stable/ || true
+          cp /tmp/tpz/templates/web_nothreads_release.zip ~/.local/share/godot/export_templates/4.8.stable/
+          cp /tmp/tpz/templates/web_nothreads_debug.zip ~/.local/share/godot/export_templates/4.8.stable/ || true
+      - name: Export Web
+        run: |
+          mkdir -p build/web
+          ./Godot_v4.8-stable_linux.x86_64 --headless --export-release "Web" build/web/index.html || ./Godot_v4.8-stable_linux.x86_64 --headless --export-release Web build/web/index.html
+          ls -lh build/web
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
