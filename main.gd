@@ -5,6 +5,7 @@ const CityState = preload("res://src/city_state.gd")
 const Sim = preload("res://src/sim.gd")
 const CityRenderer3D = preload("res://src/city_renderer_3d.gd")
 const HudUI = preload("res://src/hud_ui.gd")
+const AudioManager = preload("res://src/audio_manager.gd")
 
 const SIM_STEP_INTERVAL_SEC: float = 3.6
 const AUTOSAVE_INTERVAL_SEC: float = 15.0
@@ -13,6 +14,7 @@ const SAVE_PATH: String = "user://sunvale_save.json"
 var city: Dictionary
 var renderer: CityRenderer3D
 var hud: HudUI
+var audio: AudioManager
 var time_sec: float = 0.0
 var sim_accumulator: float = 0.0
 var autosave_accumulator: float = 0.0
@@ -56,6 +58,9 @@ func _ready() -> void:
 	renderer.sync_season(city)
 	renderer.focus_starter_city(city)
 
+	audio = AudioManager.new()
+	add_child(audio)
+
 	hud = HudUI.new()
 	add_child(hud)
 	_connect_hud_signals()
@@ -88,6 +93,15 @@ func _connect_hud_signals() -> void:
 	hud.event_choice_selected.connect(_on_event_choice_selected)
 	hud.quality_changed.connect(_on_quality_changed)
 	hud.day_cycle_toggled.connect(_on_day_cycle_toggled)
+	hud.sound_toggled.connect(_on_sound_toggled)
+
+
+func _on_sound_toggled(enabled: bool) -> void:
+	if audio != null:
+		audio.set_muted(not enabled)
+		if enabled:
+			audio.play_click()
+	_show_status("Звук включён" if enabled else "Звук выключен")
 
 
 func _on_day_cycle_toggled(enabled: bool) -> void:
@@ -159,6 +173,8 @@ func _process(delta: float) -> void:
 	renderer.sync_transit_vehicles(city, dt, bool(state.paused))
 	renderer.sync_people(city, dt, bool(state.paused), time_sec)
 	renderer.update_animations(dt, bool(state.paused), time_sec)
+	if audio != null:
+		audio.update_ambience(renderer.get_evening_factor(), int(city.metrics.population))
 
 	if _overlay_dirty:
 		_overlay_dirty = false
@@ -186,6 +202,8 @@ func _advance_month() -> void:
 	if ms_arr.size() > _known_milestones:
 		_known_milestones = ms_arr.size()
 		renderer.trigger_milestone_fireworks(city)
+		if audio != null:
+			audio.play_milestone()
 		var elog: Array = city.get("event_log", [])
 		if not elog.is_empty():
 			_show_status(str((elog[elog.size() - 1] as Dictionary).get("text", "")))
@@ -533,10 +551,17 @@ func _commit_tiles(coords: Array) -> void:
 			last_fail = str(res.get("reason", ""))
 
 	if built_count > 0:
+		if audio != null:
+			if tool_id == Constants.TOOLS.BULLDOZE:
+				audio.play_bulldoze()
+			else:
+				audio.play_build()
 		renderer.sync_city_tiles(city)
 		_overlay_dirty = true
 		_refresh_hud()
 	elif not last_fail.is_empty() and coords.size() == 1:
+		if audio != null:
+			audio.play_error()
 		_show_status(last_fail)
 
 
