@@ -6,6 +6,63 @@ const CityState = preload("res://src/city_state.gd")
 const DIRS := CityState.DIRS
 const MONTH_NAMES := ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"]
 
+const CITY_EVENTS := [
+	{
+		"id": "festival",
+		"title": "Городской фестиваль",
+		"text": "Жители просят устроить летний фестиваль на главной улице. Это дорого, но город оживёт.",
+		"choices": [
+			{"label": "Провести фестиваль (−$150)", "funds": -150, "happiness": 8, "months": 6, "result": "Фестиваль удался: +8 к счастью на 6 месяцев."},
+			{"label": "Отклонить, экономим", "funds": 0, "happiness": -3, "months": 3, "result": "Жители разочарованы: −3 к счастью на 3 месяца."},
+		],
+	},
+	{
+		"id": "investor",
+		"title": "Инвестор с заводом",
+		"text": "Инвестор предлагает субсидию на развитие промышленности, но предупреждает о шуме и выбросах рядом с жильём.",
+		"choices": [
+			{"label": "Принять субсидию (+$400)", "funds": 400, "happiness": -5, "months": 6, "result": "Деньги в казне, но жители жалуются: −5 к счастью на 6 месяцев."},
+			{"label": "Отказать ради экологии", "funds": 0, "happiness": 4, "months": 4, "result": "Чистый воздух оценён: +4 к счастью на 4 месяца."},
+		],
+	},
+	{
+		"id": "storm",
+		"title": "Шторм над рекой",
+		"text": "Шторм повредил дороги и крыши. Ремонт сейчас стоит денег, откладывание — нервов жителей.",
+		"choices": [
+			{"label": "Ремонтировать сразу (−$200)", "funds": -200, "happiness": 2, "months": 2, "result": "Город быстро восстановился: +2 к счастью."},
+			{"label": "Отложить ремонт", "funds": 0, "happiness": -7, "months": 4, "result": "Ямы и протечки раздражают: −7 к счастью на 4 месяца."},
+		],
+	},
+	{
+		"id": "flu",
+		"title": "Вспышка гриппа",
+		"text": "Врачи предупреждают о вспышке гриппа. Профилактика и выездные бригады стоят денег.",
+		"choices": [
+			{"label": "Финансировать профилактику (−$120)", "funds": -120, "happiness": 3, "months": 3, "result": "Вспышка сдержана: +3 к счастью."},
+			{"label": "Надеяться на лучшее", "funds": 0, "happiness": -8, "months": 3, "result": "Болеет полгорода: −8 к счастью на 3 месяца."},
+		],
+	},
+	{
+		"id": "grant",
+		"title": "Грант на благоустройство",
+		"text": "Штат предлагает грант на парки и клиники, но требует софинансирования из городского бюджета.",
+		"choices": [
+			{"label": "Софинансировать (−$100, грант +$350)", "funds": 250, "happiness": 4, "months": 4, "result": "Грант получен: казна +$250, +4 к счастью."},
+			{"label": "Пропустить программу", "funds": 0, "happiness": 0, "months": 0, "result": "Грант ушёл соседнему городу."},
+		],
+	},
+	{
+		"id": "market",
+		"title": "Ярмарка и туристы",
+		"text": "Региональная ярмарка может пройти в Sunvale. Подготовка стоит денег, но принесёт выручку и известность.",
+		"choices": [
+			{"label": "Принять ярмарку (−$100)", "funds": 180, "happiness": 5, "months": 3, "result": "Ярмарка окупилась: казна +$180, +5 к счастью."},
+			{"label": "Отказаться от суеты", "funds": 0, "happiness": -2, "months": 2, "result": "Тихо, но скучно: −2 к счастью."},
+		],
+	},
+]
+
 
 static func _js_round(v: float) -> int:
 	# Match JS Math.round (half toward +infinity) for parity with sunvale-city-builder
@@ -677,7 +734,33 @@ static func step_simulation(city: Dictionary, rng_fn: Callable = Callable()) -> 
 			next_mods.append(m)
 	city.modifiers = next_mods
 
-	# Recompute after growth & budget
+	# Milestones: population thresholds pay a state grant once
+	recompute_simulation_fields(city)
+	var completed: Array = city.get("completed_milestones", [])
+	var event_log: Array = city.get("event_log", [])
+	for ms in Constants.MILESTONES:
+		var ms_id: String = str(ms.id)
+		if not completed.has(ms_id) and int(city.metrics.population) >= int(ms.population):
+			completed.append(ms_id)
+			city.funds = int(city.funds) + int(ms.grant)
+			event_log.append({
+				"tick": int(city.tick),
+				"text": "Статус «%s»: население %d, грант штата +$%d." % [str(ms.title), int(city.metrics.population), int(ms.grant)],
+			})
+			if event_log.size() > 12:
+				event_log.pop_front()
+	city.completed_milestones = completed
+	city.event_log = event_log
+
+	# City events: a choice with consequences every ~6 months
+	if (
+		city.get("pending_event", null) == null
+		and int(city.tick) >= int(city.get("next_event_tick", 6))
+		and int(city.metrics.population) >= 30
+	):
+		city.pending_event = pick_event(city)
+
+	# Recompute after growth, budget, and milestones
 	recompute_simulation_fields(city)
 
 	var history: Array = city.get("history", [])
@@ -699,3 +782,79 @@ static func format_calendar(tick: int) -> String:
 	var month_idx: int = posmod(tick, 12)
 	var year: int = start_year + int(floor(float(tick) / 12.0))
 	return "%s %d" % [MONTH_NAMES[month_idx], year]
+
+
+static func pick_event(city: Dictionary) -> Dictionary:
+	var idx: int = absi(int(city.seed) + int(city.get("event_count", 0)) * 5 + int(city.tick)) % CITY_EVENTS.size()
+	var ev: Dictionary = CITY_EVENTS[idx]
+	return {"id": str(ev.id), "tick": int(city.tick)}
+
+
+static func get_pending_event(city: Dictionary) -> Variant:
+	var pending: Variant = city.get("pending_event", null)
+	if pending == null or not (pending is Dictionary):
+		return null
+	var target_id: String = str(pending.get("id", ""))
+	for ev in CITY_EVENTS:
+		if str(ev.id) == target_id:
+			return ev
+	return null
+
+
+static func resolve_event(city: Dictionary, choice_index: int) -> Dictionary:
+	var ev_var: Variant = get_pending_event(city)
+	if ev_var == null:
+		return {"ok": false, "reason": "Нет активного события"}
+	var ev: Dictionary = ev_var
+	var choices: Array = ev.choices
+	var idx: int = clampi(choice_index, 0, choices.size() - 1)
+	var choice: Dictionary = choices[idx]
+	city.funds = int(city.funds) + int(choice.funds)
+	var happy_delta: int = int(choice.happiness)
+	var months: int = int(choice.months)
+	if happy_delta != 0 and months > 0:
+		var mods: Array = city.get("modifiers", [])
+		mods.append({
+			"label": str(ev.title),
+			"happiness": happy_delta,
+			"months_left": months,
+		})
+		city.modifiers = mods
+	var log_arr: Array = city.get("event_log", [])
+	log_arr.append({
+		"tick": int(city.tick),
+		"text": "%s: %s" % [str(ev.title), str(choice.result)],
+	})
+	if log_arr.size() > 12:
+		log_arr.pop_front()
+	city.event_log = log_arr
+	city.pending_event = null
+	city.event_count = int(city.get("event_count", 0)) + 1
+	city.next_event_tick = int(city.tick) + 6
+	recompute_simulation_fields(city)
+	return {"ok": true, "event": ev, "choice": choice}
+
+
+static func get_goal_progress(city: Dictionary) -> Dictionary:
+	var completed: Array = city.get("completed_milestones", [])
+	var next_ms: Variant = null
+	for ms in Constants.MILESTONES:
+		if not completed.has(str(ms.id)):
+			next_ms = ms
+			break
+	var current_title: String = "Хутор"
+	for i in range(Constants.MILESTONES.size() - 1, -1, -1):
+		var ms2: Dictionary = Constants.MILESTONES[i]
+		if completed.has(str(ms2.id)):
+			current_title = str(ms2.title)
+			break
+	var pop: int = int(city.metrics.population)
+	var progress: float = 1.0
+	if next_ms != null:
+		progress = clampf(float(pop) / float(int(next_ms.population)), 0.0, 1.0)
+	return {
+		"current_title": current_title,
+		"next": next_ms,
+		"population": pop,
+		"progress": progress,
+	}
