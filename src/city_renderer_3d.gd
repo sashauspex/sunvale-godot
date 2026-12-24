@@ -59,6 +59,16 @@ const PINK_FOLIAGE := [
 	Color("#ecd9dc"),
 ]
 
+const PEDESTRIAN_COATS := [
+	Color("#4a5d6e"),
+	Color("#7d5c4e"),
+	Color("#5c6e58"),
+	Color("#9e8b70"),
+	Color("#6e5e6e"),
+	Color("#a36b54"),
+	Color("#d4ccb8"),
+]
+
 var world_env: WorldEnvironment
 var sun_light: DirectionalLight3D
 var fill_light: DirectionalLight3D
@@ -68,6 +78,7 @@ var diorama_root: Node3D
 var tiles_root: Node3D
 var overlay_root: Node3D
 var cars_root: Node3D
+var people_root: Node3D
 var cursor_root: Node3D
 
 # Orbit / Pan / Zoom camera rig state
@@ -86,14 +97,18 @@ var _alert_beacons: Array = []
 
 var cars: Array = []
 var _car_nodes: Array = []
+var people: Array = []
+var _people_nodes: Array = []
 var _rng := RandomNumberGenerator.new()
 
 # Cached materials
 var _mat_cache: Dictionary = {}
+var _foliage_shader: Shader
 var _water_mat: ShaderMaterial
 var _win_lit_mat: StandardMaterial3D
 var _win_unlit_mat: StandardMaterial3D
 var _headlight_mat: StandardMaterial3D
+var _taillight_mat: StandardMaterial3D
 var _smoke_mat: StandardMaterial3D
 var _cursor_mat: StandardMaterial3D
 var _preview_ok_mat: StandardMaterial3D
@@ -125,6 +140,10 @@ func _ready() -> void:
 	cars_root = Node3D.new()
 	cars_root.name = "CarsRoot"
 	add_child(cars_root)
+
+	people_root = Node3D.new()
+	people_root.name = "PeopleRoot"
+	add_child(people_root)
 
 	cursor_root = Node3D.new()
 	cursor_root.name = "CursorRoot"
@@ -168,6 +187,12 @@ func _init_shared_materials() -> void:
 	_headlight_mat.emission = Color("#e8d9ae")
 	_headlight_mat.emission_energy_multiplier = 1.8
 
+	_taillight_mat = StandardMaterial3D.new()
+	_taillight_mat.albedo_color = Color("#b84b42")
+	_taillight_mat.emission_enabled = true
+	_taillight_mat.emission = Color("#c75248")
+	_taillight_mat.emission_energy_multiplier = 1.35
+
 	_smoke_mat = StandardMaterial3D.new()
 	_smoke_mat.albedo_color = Color(0.95, 0.84, 0.78, 0.65)
 	_smoke_mat.roughness = 1.0
@@ -193,6 +218,31 @@ func _init_shared_materials() -> void:
 	_radius_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_radius_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 
+	_foliage_shader = Shader.new()
+	_foliage_shader.code = """
+shader_type spatial;
+render_mode cull_back;
+
+uniform vec4 albedo_color : source_color = vec4(0.34, 0.54, 0.30, 1.0);
+uniform float sway_strength = 0.045;
+uniform float sway_speed = 1.45;
+
+void vertex() {
+	vec3 wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	float phase = wpos.x * 0.65 + wpos.z * 0.55;
+	float gust = sin(TIME * sway_speed + phase) + 0.35 * cos(TIME * sway_speed * 1.7 + phase * 1.3);
+	float h_mask = clamp(wpos.y * 0.9, 0.0, 1.0);
+	VERTEX.x += gust * sway_strength * h_mask;
+	VERTEX.z += cos(TIME * (sway_speed * 0.85) + phase * 0.9) * sway_strength * 0.65 * h_mask;
+}
+
+void fragment() {
+	ALBEDO = albedo_color.rgb;
+	ROUGHNESS = 0.82;
+	SPECULAR = 0.25;
+}
+"""
+
 	var shader := Shader.new()
 	shader.code = """
 shader_type spatial;
@@ -205,21 +255,43 @@ void vertex() {
 }
 
 void fragment() {
-	float w1 = sin(v_world_pos.x * 3.0 + v_world_pos.z * 1.3 + TIME * 1.8);
-	float w2 = cos(v_world_pos.z * 2.4 - v_world_pos.x * 1.6 + TIME * 1.3);
-	float wave = 0.5 + 0.5 * (w1 * 0.6 + w2 * 0.4);
-	vec3 deep_col = vec3(0.13, 0.38, 0.44);
-	vec3 bright_col = vec3(0.30, 0.55, 0.57);
-	vec3 col = mix(deep_col, bright_col, wave);
-	float glint = smoothstep(0.88, 0.99, wave);
-	col = mix(col, vec3(0.95, 0.85, 0.66), glint * 0.40);
+	// River current flows steadily along +Z with layered gentle ripples
+	vec2 p = v_world_pos.xz;
+	float flow = TIME * 1.15;
+	float w1 = sin(p.x * 2.8 + (p.y - flow * 1.2) * 1.85);
+	float w2 = cos((p.y - flow * 1.65) * 3.1 - p.x * 1.9);
+	float streak = sin(p.x * 6.2 + sin(p.y * 0.6 - flow * 0.6) * 2.2) * 0.5 + 0.5;
+	float wave = clamp(0.5 + 0.32 * w1 + 0.22 * w2 + (streak - 0.5) * 0.16, 0.0, 1.0);
+
+	vec3 deep_col = vec3(0.11, 0.33, 0.39);
+	vec3 mid_col = vec3(0.20, 0.44, 0.49);
+	vec3 bright_col = vec3(0.32, 0.55, 0.57);
+	vec3 col = mix(deep_col, mid_col, smoothstep(0.15, 0.65, wave));
+	col = mix(col, bright_col, smoothstep(0.60, 0.95, wave) * 0.72);
+
+	// Soft sunset shimmer glints riding the current
+	float glint = smoothstep(0.86, 0.99, wave);
+	float current_foam = smoothstep(0.92, 0.995, streak * (0.5 + 0.5 * w2));
+	col = mix(col, vec3(0.86, 0.88, 0.86), current_foam * 0.18);
+	col = mix(col, vec3(0.94, 0.83, 0.64), glint * 0.38);
+
 	ALBEDO = col;
-	ROUGHNESS = 0.14;
-	SPECULAR = 0.75;
+	ROUGHNESS = 0.13 + (1.0 - wave) * 0.05;
+	SPECULAR = 0.78;
 }
 """
 	_water_mat = ShaderMaterial.new()
 	_water_mat.shader = shader
+
+
+func _get_foliage_mat(key: String, color: Color) -> ShaderMaterial:
+	if _mat_cache.has(key):
+		return _mat_cache[key]
+	var smat := ShaderMaterial.new()
+	smat.shader = _foliage_shader
+	smat.set_shader_parameter("albedo_color", color)
+	_mat_cache[key] = smat
+	return smat
 
 
 func _setup_environment_and_lights() -> void:
@@ -402,6 +474,12 @@ func rebuild_city(city: Dictionary) -> void:
 		c.queue_free()
 	cars.clear()
 	_car_nodes.clear()
+
+	if people_root != null:
+		for c in people_root.get_children():
+			c.queue_free()
+	people.clear()
+	_people_nodes.clear()
 
 	_turbine_rotors.clear()
 	_smoke_puffs.clear()
@@ -761,8 +839,8 @@ func _build_tree(root: Node3D, pos: Vector3, scale_f: float, pink: bool, shade_i
 		c_main = GREEN_FOLIAGE[shade_idx % GREEN_FOLIAGE.size()]
 		c_hi = GREEN_FOLIAGE[2]
 
-	var mat_main := _get_mat("fol_%s_%d" % ["p" if pink else "g", shade_idx % 3], c_main, 0.82)
-	var mat_hi := _get_mat("fol_hi_%s" % ["p" if pink else "g"], c_hi, 0.8)
+	var mat_main := _get_foliage_mat("fol_sway_%s_%d" % ["p" if pink else "g", shade_idx % 3], c_main)
+	var mat_hi := _get_foliage_mat("fol_sway_hi_%s" % ["p" if pink else "g"], c_hi)
 
 	_add_sphere(root, 0.30 * scale_f, pos + Vector3(0.0, 0.56 * scale_f, 0.0), mat_main, Vector3(1.05, 0.88, 1.05))
 	_add_sphere(root, 0.21 * scale_f, pos + Vector3(-0.15 * scale_f, 0.50 * scale_f, 0.10 * scale_f), mat_main)
@@ -1187,6 +1265,8 @@ func _create_car_node(col: Color) -> Node3D:
 	_add_box(car, Vector3(0.18, 0.09, 0.22), Vector3(0.0, 0.17, -0.02), glass_mat)
 	_add_box(car, Vector3(0.06, 0.05, 0.03), Vector3(-0.07, 0.09, 0.22), _headlight_mat)
 	_add_box(car, Vector3(0.06, 0.05, 0.03), Vector3(0.07, 0.09, 0.22), _headlight_mat)
+	_add_box(car, Vector3(0.06, 0.04, 0.025), Vector3(-0.07, 0.09, -0.215), _taillight_mat)
+	_add_box(car, Vector3(0.06, 0.04, 0.025), Vector3(0.07, 0.09, -0.215), _taillight_mat)
 	return car
 
 
@@ -1221,6 +1301,7 @@ func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
 				"progress": -_rng.randf() * 3.0,
 				"speed": 0.9 + _rng.randf() * 0.6,
 				"through": true,
+				"yaw": PI * 0.5,
 			})
 		else:
 			var road: Dictionary = roads[_rng.randi_range(0, roads.size() - 1)]
@@ -1234,6 +1315,7 @@ func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
 				"progress": _rng.randf(),
 				"speed": 0.9 + _rng.randf() * 0.6,
 				"through": false,
+				"yaw": 0.0,
 			})
 		var cnode := _create_car_node(col)
 		cars_root.add_child(cnode)
@@ -1297,15 +1379,138 @@ func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
 		var target_tile: Variant = CityState.get_tile(city, int(car.tx), int(car.ty))
 		var y_from: float = 0.22 if tile.type == Constants.TILE_TYPE.BRIDGE else 0.06
 		var y_to: float = 0.22 if (target_tile != null and target_tile.type == Constants.TILE_TYPE.BRIDGE) else 0.06
-		pos.y = lerpf(y_from, y_to, float(car.progress))
+		pos.y = lerpf(y_from, y_to, maxf(0.0, float(car.progress)))
 
 		var dir := p1 - p0
 		if dir.length_squared() > 0.001:
-			var angle: float = atan2(dir.x, dir.z)
-			cnode.rotation.y = angle
-			var right_lane := Vector3(dir.z, 0.0, -dir.x).normalized() * 0.22
+			var target_angle: float = atan2(dir.x, dir.z)
+			var cur_yaw: float = float(car.get("yaw", target_angle))
+			cur_yaw = lerp_angle(cur_yaw, target_angle, clampf(dt * 9.0, 0.0, 1.0)) if not paused else target_angle
+			car.yaw = cur_yaw
+			cnode.rotation.y = cur_yaw
+			var right_lane := Vector3(dir.z, 0.0, -dir.x).normalized() * 0.24
 			pos += right_lane
 		cnode.position = pos
+
+
+func _get_walk_neighbors(city: Dictionary, x: int, y: int) -> Array:
+	var out: Array = []
+	for d in CityState.DIRS:
+		var nb: Variant = CityState.get_tile(city, x + d.x, y + d.y)
+		if nb != null and (CityState.is_road_like(nb) and bool(nb.connected) or nb.type == Constants.TILE_TYPE.PARK):
+			out.append(nb)
+	return out
+
+
+func _create_person_node(coat_col: Color) -> Node3D:
+	var person := Node3D.new()
+	var coat_mat := _get_mat("ped_coat_%s" % coat_col.to_html(false), coat_col, 0.85)
+	var leg_mat := _get_mat("ped_legs", Color("#33363b"), 0.9)
+	var head_mat := _get_mat("ped_head", Color("#d9b99b"), 0.72)
+	_add_cyl(person, 0.032, 0.036, 0.09, Vector3(0.0, 0.045, 0.0), leg_mat, 6)
+	_add_cyl(person, 0.042, 0.038, 0.11, Vector3(0.0, 0.135, 0.0), coat_mat, 6)
+	_add_sphere(person, 0.036, Vector3(0.0, 0.22, 0.0), head_mat)
+	return person
+
+
+func sync_people(city: Dictionary, dt: float, paused: bool, time_sec: float) -> void:
+	if people_root == null:
+		return
+	var walkways: Array = []
+	var w: int = int(city.width)
+	var h: int = int(city.height)
+	for y in range(h):
+		for x in range(w):
+			var t: Dictionary = city.grid[y][x]
+			if (CityState.is_road_like(t) and bool(t.connected)) or t.type == Constants.TILE_TYPE.PARK:
+				walkways.append(t)
+
+	var pop: int = int(city.metrics.population)
+	if walkways.is_empty() or pop <= 0:
+		people.clear()
+		for pn in _people_nodes:
+			(pn as Node3D).queue_free()
+		_people_nodes.clear()
+		return
+
+	var desired_people: int = mini(72, maxi(4, int(roundf(float(pop) * 0.55))))
+	while people.size() < desired_people:
+		var start_t: Dictionary = walkways[_rng.randi_range(0, walkways.size() - 1)]
+		var nbs := _get_walk_neighbors(city, int(start_t.x), int(start_t.y))
+		var target_t: Dictionary = nbs[_rng.randi_range(0, nbs.size() - 1)] if not nbs.is_empty() else start_t
+		var side: float = -1.0 if _rng.randi_range(0, 1) == 0 else 1.0
+		var col: Color = PEDESTRIAN_COATS[_rng.randi_range(0, PEDESTRIAN_COATS.size() - 1)]
+		people.append({
+			"x": int(start_t.x),
+			"y": int(start_t.y),
+			"tx": int(target_t.x),
+			"ty": int(target_t.y),
+			"progress": _rng.randf(),
+			"speed": 0.28 + _rng.randf() * 0.22,
+			"side": side,
+			"bob_phase": _rng.randf() * TAU,
+		})
+		var pnode := _create_person_node(col)
+		people_root.add_child(pnode)
+		_people_nodes.append(pnode)
+
+	while people.size() > desired_people:
+		people.pop_back()
+		var prem: Node3D = _people_nodes.pop_back()
+		if prem != null:
+			prem.queue_free()
+
+	for i in range(people.size()):
+		var p: Dictionary = people[i]
+		var tile: Variant = CityState.get_tile(city, int(p.x), int(p.y))
+		if tile == null or (not (CityState.is_road_like(tile) and bool(tile.connected)) and tile.type != Constants.TILE_TYPE.PARK):
+			var st: Dictionary = walkways[_rng.randi_range(0, walkways.size() - 1)]
+			p.x = int(st.x)
+			p.y = int(st.y)
+			p.tx = int(st.x)
+			p.ty = int(st.y)
+			p.progress = 0.0
+			continue
+
+		if not paused:
+			p.progress = float(p.progress) + dt * float(p.speed)
+			if float(p.progress) >= 1.0:
+				var px: int = int(p.x)
+				var py: int = int(p.y)
+				p.x = int(p.tx)
+				p.y = int(p.ty)
+				p.progress = 0.0
+				var nbs := _get_walk_neighbors(city, int(p.x), int(p.y))
+				if nbs.is_empty():
+					p.tx = int(p.x)
+					p.ty = int(p.y)
+				else:
+					var fwd: Array = []
+					for nb in nbs:
+						if int(nb.x) != px or int(nb.y) != py:
+							fwd.append(nb)
+					var pool: Array = fwd if not fwd.is_empty() else nbs
+					var nxt: Dictionary = pool[_rng.randi_range(0, pool.size() - 1)]
+					p.tx = int(nxt.x)
+					p.ty = int(nxt.y)
+
+		var pnode: Node3D = _people_nodes[i]
+		var p0 := Vector3((float(p.x) + 0.5) * TILE_SIZE, 0.0, (float(p.y) + 0.5) * TILE_SIZE)
+		var p1 := Vector3((float(p.tx) + 0.5) * TILE_SIZE, 0.0, (float(p.ty) + 0.5) * TILE_SIZE)
+		var pos := p0.lerp(p1, float(p.progress))
+		var target_tile: Variant = CityState.get_tile(city, int(p.tx), int(p.ty))
+		var y_from: float = 0.22 if tile.type == Constants.TILE_TYPE.BRIDGE else 0.04
+		var y_to: float = 0.22 if (target_tile != null and target_tile.type == Constants.TILE_TYPE.BRIDGE) else 0.04
+		var step_bob: float = absf(sin(time_sec * (7.5 + float(p.speed) * 6.0) + float(p.bob_phase))) * 0.025
+		pos.y = lerpf(y_from, y_to, float(p.progress)) + step_bob
+
+		var dir := p1 - p0
+		if dir.length_squared() > 0.001:
+			pnode.rotation.y = atan2(dir.x, dir.z)
+			var sidewalk_off: float = 0.56 if CityState.is_road_like(tile) else 0.14
+			var perp := Vector3(dir.z, 0.0, -dir.x).normalized() * sidewalk_off * float(p.side)
+			pos += perp
+		pnode.position = pos
 
 
 func update_animations(dt: float, paused: bool, time_sec: float) -> void:
