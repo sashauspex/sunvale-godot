@@ -73,7 +73,7 @@ var cursor_root: Node3D
 var camera_target: Vector3 = Vector3(16.0, 0.0, 18.5)
 var cam_yaw: float = deg_to_rad(-28.0)
 var cam_pitch: float = deg_to_rad(36.0)
-var cam_distance: float = 22.0
+var cam_distance: float = 14.5
 
 var _tile_nodes: Array = []
 var _tile_sigs: Array = []
@@ -219,11 +219,11 @@ void fragment() {
 
 func _setup_environment_and_lights() -> void:
 	var proc_sky := ProceduralSkyMaterial.new()
-	proc_sky.sky_top_color = Color("#7e4a7d")
-	proc_sky.sky_horizon_color = Color("#fb923c")
+	proc_sky.sky_top_color = Color("#5b3a8e")
+	proc_sky.sky_horizon_color = Color("#ff9e4f")
 	proc_sky.sky_curve = 0.20
 	proc_sky.ground_bottom_color = Color("#4a2545")
-	proc_sky.ground_horizon_color = Color("#f48c7f")
+	proc_sky.ground_horizon_color = Color("#ff8f6b")
 	proc_sky.ground_curve = 0.16
 	proc_sky.sun_angle_max = 32.0
 	proc_sky.sun_curve = 0.12
@@ -237,11 +237,18 @@ func _setup_environment_and_lights() -> void:
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_color = Color("#ffd9b8")
 	env.ambient_light_sky_contribution = 0.65
-	env.ambient_light_energy = 0.62
+	env.ambient_light_energy = 0.68
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.glow_enabled = true
+	env.glow_intensity = 0.55
+	env.glow_strength = 0.85
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 1.10
+	env.tonemap_exposure = 0.94
+	env.adjustment_contrast = 1.05
 	env.fog_enabled = true
 	env.fog_light_color = Color("#f8a878")
-	env.fog_density = 0.0022
+	env.fog_density = 0.0016
 	env.fog_sky_affect = 0.20
 
 	world_env = WorldEnvironment.new()
@@ -252,8 +259,11 @@ func _setup_environment_and_lights() -> void:
 	# Warm golden sunset sun shining from upper-left (-X, +Y, -Z) toward (+X, -Y, +Z)
 	sun_light = DirectionalLight3D.new()
 	sun_light.name = "SunsetSun"
-	sun_light.light_color = Color("#ffd188")
-	sun_light.light_energy = 1.48
+	sun_light.light_color = Color("#ffb066")
+	sun_light.light_energy = 1.62
+	sun_light.shadow_opacity = 0.72
+	sun_light.shadow_blur = 1.4
+	sun_light.light_angular_distance = 1.2
 	sun_light.shadow_enabled = true
 	sun_light.shadow_bias = 0.03
 	sun_light.shadow_normal_bias = 0.04
@@ -266,7 +276,7 @@ func _setup_environment_and_lights() -> void:
 	fill_light = DirectionalLight3D.new()
 	fill_light.name = "TwilightFill"
 	fill_light.light_color = Color("#c4a7ff")
-	fill_light.light_energy = 0.34
+	fill_light.light_energy = 0.36
 	fill_light.shadow_enabled = false
 	fill_light.transform.basis = Basis.looking_at(Vector3(-0.6, -0.7, -0.4).normalized(), Vector3.UP)
 	add_child(fill_light)
@@ -297,12 +307,22 @@ func _apply_camera_transform() -> void:
 
 
 func focus_starter_city(city: Dictionary) -> void:
-	var cx: float = floor(float(city.width) * 0.28)
-	var cy: float = floor(float(city.height) * 0.5)
-	camera_target = Vector3((cx + 1.5) * TILE_SIZE, 0.0, (cy + 0.3) * TILE_SIZE)
-	cam_yaw = deg_to_rad(-28.0)
-	cam_pitch = deg_to_rad(36.0)
-	cam_distance = 22.0
+	# Center on the actual built-up starter town so it fills the screen.
+	var sum := Vector2.ZERO
+	var count := 0
+	for y in range(int(city.height)):
+		for x in range(int(city.width)):
+			var t: Dictionary = city.grid[y][x]
+			if t.type != Constants.TILE_TYPE.EMPTY:
+				sum += Vector2(float(x), float(y))
+				count += 1
+	var center := Vector2(float(city.width) * 0.3, float(city.height) * 0.5)
+	if count > 0:
+		center = sum / float(count)
+	camera_target = Vector3((center.x + 0.5) * TILE_SIZE, 0.0, (center.y + 0.5) * TILE_SIZE)
+	cam_yaw = deg_to_rad(-30.0)
+	cam_pitch = deg_to_rad(40.0)
+	cam_distance = 14.5
 	_apply_camera_transform()
 
 
@@ -733,7 +753,7 @@ func _build_forest(root: Node3D, x: int, y: int, variant: int) -> void:
 			(float((hi >> 5) % 20) / 20.0 - 0.5) * 0.22
 		)
 		var is_pink: bool = (hi % 10) < 4 # ~40% pink sakura trees in forest groves
-		var sc: float = 0.85 + float(hi % 30) * 0.01
+		var sc: float = 1.12 + float(hi % 30) * 0.012
 		_build_tree(root, pos, sc, is_pink, hi)
 
 
@@ -816,6 +836,7 @@ func _build_house(root: Node3D, pos: Vector3, footprint: Vector2, wall_h: float,
 	var house := Node3D.new()
 	house.position = pos
 	house.rotation.y = rot_y
+	house.scale = Vector3(1.22, 1.35, 1.22)
 	root.add_child(house)
 
 	var wall_mat := _get_mat("house_wall", Color("#fff6e6"), 0.8)
@@ -882,26 +903,26 @@ func _build_residential(root: Node3D, tile: Dictionary) -> void:
 		var roof_mat := _get_mat("roof_%d" % r1, ROOF_COLORS[r1], 0.62)
 		var win_mat := _win_lit_mat if powered else _win_unlit_mat
 
-		_add_box(root, Vector3(1.36, 1.05, 1.24), Vector3(0.0, 0.525, 0.0), wall_mat)
-		_add_prism_roof(root, Vector3(1.48, 0.48, 1.36), Vector3(0.0, 1.05 + 0.23, 0.0), roof_mat)
+		_add_box(root, Vector3(1.48, 1.38, 1.36), Vector3(0.0, 0.69, 0.0), wall_mat)
+		_add_prism_roof(root, Vector3(1.60, 0.56, 1.48), Vector3(0.0, 1.38 + 0.26, 0.0), roof_mat)
 
 		# Rooftop planter + pink cherry shrubs
 		var planter_mat := _get_mat("rooftop_green", Color("#4ade80"), 0.8)
 		var pink_mat := _get_mat("fol_p_2", PINK_FOLIAGE[2], 0.8)
-		_add_box(root, Vector3(0.56, 0.08, 0.32), Vector3(0.0, 1.09, 0.42), planter_mat)
-		_add_sphere(root, 0.11, Vector3(-0.15, 1.18, 0.42), pink_mat)
-		_add_sphere(root, 0.10, Vector3(0.15, 1.17, 0.42), pink_mat)
+		_add_box(root, Vector3(0.56, 0.08, 0.32), Vector3(0.0, 1.42, 0.46), planter_mat)
+		_add_sphere(root, 0.11, Vector3(-0.15, 1.51, 0.46), pink_mat)
+		_add_sphere(root, 0.10, Vector3(0.15, 1.50, 0.46), pink_mat)
 
 		for row in range(2):
-			var wy: float = 0.34 + float(row) * 0.42
+			var wy: float = 0.42 + float(row) * 0.55
 			for col in range(3):
 				var wx: float = -0.38 + float(col) * 0.38
-				_add_box(root, Vector3(0.18, 0.20, 0.03), Vector3(wx, wy, 0.63), win_mat)
-				_add_box(root, Vector3(0.18, 0.20, 0.03), Vector3(wx, wy, -0.63), win_mat)
+				_add_box(root, Vector3(0.18, 0.20, 0.03), Vector3(wx, wy, 0.69), win_mat)
+				_add_box(root, Vector3(0.18, 0.20, 0.03), Vector3(wx, wy, -0.69), win_mat)
 			for col_s in range(2):
 				var wz: float = -0.26 + float(col_s) * 0.52
-				_add_box(root, Vector3(0.03, 0.20, 0.18), Vector3(0.69, wy, wz), win_mat)
-				_add_box(root, Vector3(0.03, 0.20, 0.18), Vector3(-0.69, wy, wz), win_mat)
+				_add_box(root, Vector3(0.03, 0.20, 0.18), Vector3(0.75, wy, wz), win_mat)
+				_add_box(root, Vector3(0.03, 0.20, 0.18), Vector3(-0.75, wy, wz), win_mat)
 
 
 func _build_commercial(root: Node3D, tile: Dictionary) -> void:
@@ -924,20 +945,20 @@ func _build_commercial(root: Node3D, tile: Dictionary) -> void:
 
 	if level == 1:
 		# Cozy shopfront (магазин) with colorful striped awning and warm display windows
-		_add_box(root, Vector3(1.26, 0.68, 1.12), Vector3(0.0, 0.34, 0.0), white_mat)
-		_add_box(root, Vector3(1.34, 0.16, 1.20), Vector3(0.0, 0.74, 0.0), blue_mat)
-		_add_box(root, Vector3(1.16, 0.06, 1.02), Vector3(0.0, 0.84, 0.0), sky_mat)
+		_add_box(root, Vector3(1.42, 0.92, 1.28), Vector3(0.0, 0.46, 0.0), white_mat)
+		_add_box(root, Vector3(1.50, 0.16, 1.36), Vector3(0.0, 0.98, 0.0), blue_mat)
+		_add_box(root, Vector3(1.32, 0.06, 1.18), Vector3(0.0, 1.08, 0.0), sky_mat)
 
 		# Awning over front (+Z)
-		_add_box(root, Vector3(1.24, 0.08, 0.28), Vector3(0.0, 0.48, 0.66), awning_mat)
+		_add_box(root, Vector3(1.40, 0.08, 0.30), Vector3(0.0, 0.62, 0.76), awning_mat)
 		for i in range(3):
 			_add_box(root, Vector3(0.14, 0.085, 0.29), Vector3(-0.36 + float(i) * 0.36, 0.482, 0.66), white_mat)
 
 		# Illuminated shop sign + display windows
-		_add_box(root, Vector3(0.68, 0.16, 0.06), Vector3(0.0, 0.74, 0.62), sky_mat)
-		_add_box(root, Vector3(0.42, 0.28, 0.03), Vector3(-0.32, 0.24, 0.57), win_mat)
-		_add_box(root, Vector3(0.42, 0.28, 0.03), Vector3(0.32, 0.24, 0.57), win_mat)
-		_add_box(root, Vector3(0.42, 0.24, 0.03), Vector3(0.0, 0.34, -0.57), win_mat)
+		_add_box(root, Vector3(0.76, 0.18, 0.06), Vector3(0.0, 0.98, 0.70), sky_mat)
+		_add_box(root, Vector3(0.42, 0.28, 0.03), Vector3(-0.36, 0.34, 0.65), win_mat)
+		_add_box(root, Vector3(0.42, 0.28, 0.03), Vector3(0.36, 0.34, 0.65), win_mat)
+		_add_box(root, Vector3(0.42, 0.24, 0.03), Vector3(0.0, 0.46, -0.65), win_mat)
 	elif level == 2:
 		_add_box(root, Vector3(1.34, 1.12, 1.22), Vector3(0.0, 0.56, 0.0), blue_mat)
 		_add_box(root, Vector3(1.24, 0.44, 1.14), Vector3(0.0, 0.82, 0.0), sky_mat)
@@ -978,18 +999,18 @@ func _build_industrial(root: Node3D, tile: Dictionary) -> void:
 	var silo_mat := _get_mat("ind_silo", Color("#cbd5e1"), 0.55, 0.2)
 
 	# Factory main hall
-	_add_box(root, Vector3(1.36, 0.64, 1.24), Vector3(-0.08, 0.32, 0.06), wall_mat)
+	_add_box(root, Vector3(1.48, 0.88, 1.36), Vector3(-0.08, 0.44, 0.06), wall_mat)
 
 	# Sawtooth orange roofs
-	_add_prism_roof(root, Vector3(0.56, 0.30, 1.18), Vector3(-0.42, 0.79, 0.06), roof_mat)
+	_add_prism_roof(root, Vector3(0.60, 0.36, 1.30), Vector3(-0.42, 1.04, 0.06), roof_mat)
 	if level >= 2:
-		_add_prism_roof(root, Vector3(0.56, 0.30, 1.18), Vector3(0.16, 0.79, 0.06), roof_dark_mat)
+		_add_prism_roof(root, Vector3(0.60, 0.36, 1.30), Vector3(0.16, 1.04, 0.06), roof_dark_mat)
 	else:
 		_add_cyl(root, 0.22, 0.22, 0.56, Vector3(0.32, 0.28, 0.26), silo_mat, 14)
 
 	# Glowing factory windows
 	for col in range(3):
-		_add_box(root, Vector3(0.22, 0.16, 0.03), Vector3(-0.48 + float(col) * 0.40, 0.34, 0.69), win_mat)
+		_add_box(root, Vector3(0.22, 0.16, 0.03), Vector3(-0.48 + float(col) * 0.40, 0.46, 0.75), win_mat)
 
 	# Tall smokestack (труба) + red band + animated 3D smoke puffs
 	var stack_h: float = 1.48 if level >= 2 else 1.26
@@ -1036,7 +1057,7 @@ func _build_park(root: Node3D, tile: Dictionary) -> void:
 		Vector3(0.56, 0.0, 0.56),
 	]
 	for i in range(corners.size()):
-		_build_tree(root, corners[i], 0.86, true, i)
+		_build_tree(root, corners[i], 1.12, true, i)
 
 
 func _build_power(root: Node3D, tile: Dictionary) -> void:
@@ -1092,16 +1113,16 @@ func _build_clinic(root: Node3D, tile: Dictionary) -> void:
 	var win_mat := _win_lit_mat if bool(tile.connected) else _win_unlit_mat
 
 	# Main clinic building
-	_add_box(root, Vector3(1.36, 0.86, 1.24), Vector3(0.0, 0.43, 0.0), white_mat)
-	_add_box(root, Vector3(1.44, 0.14, 1.32), Vector3(0.0, 0.90, 0.0), trim_mat)
-	_add_box(root, Vector3(1.24, 0.05, 1.12), Vector3(0.0, 0.98, 0.0), white_mat)
+	_add_box(root, Vector3(1.48, 1.12, 1.36), Vector3(0.0, 0.56, 0.0), white_mat)
+	_add_box(root, Vector3(1.56, 0.14, 1.44), Vector3(0.0, 1.16, 0.0), trim_mat)
+	_add_box(root, Vector3(1.36, 0.05, 1.24), Vector3(0.0, 1.24, 0.0), white_mat)
 
 	# Glowing entrance + windows
-	_add_box(root, Vector3(0.30, 0.34, 0.04), Vector3(0.0, 0.17, 0.63), sky_mat)
-	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(-0.40, 0.32, 0.63), win_mat)
-	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(0.40, 0.32, 0.63), win_mat)
-	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(-0.40, 0.32, -0.63), win_mat)
-	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(0.40, 0.32, -0.63), win_mat)
+	_add_box(root, Vector3(0.30, 0.34, 0.04), Vector3(0.0, 0.22, 0.69), sky_mat)
+	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(-0.44, 0.44, 0.69), win_mat)
+	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(0.44, 0.44, 0.69), win_mat)
+	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(-0.44, 0.44, -0.69), win_mat)
+	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(0.44, 0.44, -0.69), win_mat)
 
 	# Corner bushes
 	_add_sphere(root, 0.13, Vector3(-0.74, 0.11, 0.68), bush_mat)
@@ -1110,10 +1131,10 @@ func _build_clinic(root: Node3D, tile: Dictionary) -> void:
 	# Rooftop circular medallion + bold 3D red cross
 	var badge_ring := Color("#ef4444") if bool(tile.service_overloaded) else Color("#38bdf8")
 	var ring_mat := _get_mat("clinic_ring_%s" % ("red" if bool(tile.service_overloaded) else "blue"), badge_ring, 0.5)
-	_add_cyl(root, 0.44, 0.44, 0.04, Vector3(0.0, 1.02, 0.0), ring_mat, 20)
-	_add_cyl(root, 0.38, 0.38, 0.05, Vector3(0.0, 1.03, 0.0), white_mat, 20)
-	_add_box(root, Vector3(0.18, 0.06, 0.54), Vector3(0.0, 1.07, 0.0), cross_mat)
-	_add_box(root, Vector3(0.54, 0.06, 0.18), Vector3(0.0, 1.07, 0.0), cross_mat)
+	_add_cyl(root, 0.44, 0.44, 0.04, Vector3(0.0, 1.28, 0.0), ring_mat, 20)
+	_add_cyl(root, 0.38, 0.38, 0.05, Vector3(0.0, 1.29, 0.0), white_mat, 20)
+	_add_box(root, Vector3(0.18, 0.06, 0.54), Vector3(0.0, 1.33, 0.0), cross_mat)
+	_add_box(root, Vector3(0.54, 0.06, 0.18), Vector3(0.0, 1.33, 0.0), cross_mat)
 
 
 func _get_road_neighbors(city: Dictionary, x: int, y: int) -> Array:
