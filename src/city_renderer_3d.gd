@@ -202,6 +202,34 @@ func _make_noise_pair(tex_key: String, size_px: int, seed_val: int, freq: float,
 				h_val = clampf((0.76 + (n - 0.5) * 0.22) * bseam, 0.0, 1.0)
 			elif pattern == "stucco":
 				h_val = clampf(0.84 + (n - 0.5) * 0.14, 0.0, 1.0)
+			elif pattern == "stone":
+				var srow: int = int(floor(float(py) / 16.0))
+				var sy: float = float(py % 16) / 16.0
+				var sshift: int = 10 if (srow % 2) == 1 else 0
+				var sx: float = float((px + sshift) % 21) / 21.0
+				var sseam: float = 0.28 if (sy < 0.13 or sx < 0.09) else 1.0
+				h_val = clampf((0.72 + (n - 0.5) * 0.28) * sseam, 0.0, 1.0)
+			elif pattern == "wood":
+				var plank_y: float = float(py % 16) / 16.0
+				var grain: float = sin(float(py) * 1.15 + n * 4.2) * 0.14 + (n - 0.5) * 0.12
+				var pseam: float = 0.38 if plank_y < 0.09 else 1.0
+				h_val = clampf((0.72 + grain) * pseam, 0.0, 1.0)
+			elif pattern == "awning":
+				var stripe_on: bool = ((px / 8) % 2) == 0
+				var woven: float = 0.94 + (n - 0.5) * 0.08
+				var col_s: Color = Color(0.72, 0.36, 0.28, 1.0) * woven if stripe_on else Color(0.92, 0.87, 0.78, 1.0) * woven
+				col_s.a = 1.0
+				img_a.set_pixel(px, py, col_s)
+				img_h.set_pixel(px, py, Color(0.72 if stripe_on else 0.62, 0.72 if stripe_on else 0.62, 0.72 if stripe_on else 0.62, 1.0))
+				continue
+			elif pattern == "awning_slate":
+				var stripe_b: bool = ((px / 8) % 2) == 0
+				var woven_b: float = 0.94 + (n - 0.5) * 0.08
+				var col_b: Color = Color(0.36, 0.45, 0.52, 1.0) * woven_b if stripe_b else Color(0.90, 0.86, 0.78, 1.0) * woven_b
+				col_b.a = 1.0
+				img_a.set_pixel(px, py, col_b)
+				img_h.set_pixel(px, py, Color(0.72 if stripe_b else 0.62, 0.72 if stripe_b else 0.62, 0.72 if stripe_b else 0.62, 1.0))
+				continue
 			var tone: float = clampf(1.0 - contrast * 0.5 + h_val * contrast, 0.45, 1.0)
 			img_a.set_pixel(px, py, Color(tone, tone, tone, 1.0))
 			img_h.set_pixel(px, py, Color(h_val, h_val, h_val, 1.0))
@@ -213,11 +241,15 @@ func _make_noise_pair(tex_key: String, size_px: int, seed_val: int, freq: float,
 
 func _generate_procedural_textures() -> void:
 	# Lightweight deterministic PBR micro-textures (swappable for assets/ later)
-	_make_noise_pair("grass", 64, 101, 0.20, 0.22, 1.2, "noise")
+	_make_noise_pair("grass", 64, 101, 0.20, 0.24, 1.3, "noise")
 	_make_noise_pair("asphalt", 64, 202, 0.45, 0.20, 1.8, "noise")
-	_make_noise_pair("roof", 64, 303, 0.18, 0.28, 2.2, "shingles")
-	_make_noise_pair("wall", 64, 404, 0.24, 0.12, 0.9, "stucco")
-	_make_noise_pair("brick", 64, 505, 0.18, 0.24, 1.8, "brick")
+	_make_noise_pair("roof", 64, 303, 0.18, 0.34, 2.6, "shingles")
+	_make_noise_pair("wall", 64, 404, 0.24, 0.14, 1.0, "stucco")
+	_make_noise_pair("brick", 64, 505, 0.18, 0.28, 2.1, "brick")
+	_make_noise_pair("stone", 64, 606, 0.22, 0.28, 2.0, "stone")
+	_make_noise_pair("wood", 64, 707, 0.16, 0.26, 1.4, "wood")
+	_make_noise_pair("awning_terracotta", 64, 808, 0.30, 0.10, 0.6, "awning")
+	_make_noise_pair("awning_slate", 64, 909, 0.30, 0.10, 0.6, "awning_slate")
 
 
 func _get_mat(key: String, color: Color, roughness: float = 0.78, metallic: float = 0.0) -> StandardMaterial3D:
@@ -774,8 +806,8 @@ func _build_diorama_base(city: Dictionary) -> void:
 		# Distant roadside pines along the highway
 		for pi in range(6):
 			var px: float = -6.0 - float(pi) * 6.8
-			_build_tree(diorama_root, Vector3(px, -0.1, road_z - 2.6 - float(pi % 2) * 0.9), 1.25, false, pi)
-			_build_tree(diorama_root, Vector3(px - 2.8, -0.1, road_z + 2.6 + float((pi + 1) % 2) * 0.8), 1.18, false, pi + 2)
+			_build_pine_tree(diorama_root, Vector3(px, -0.1, road_z - 2.6 - float(pi % 2) * 0.9), 1.32, pi)
+			_build_pine_tree(diorama_root, Vector3(px - 2.8, -0.1, road_z + 2.6 + float((pi + 1) % 2) * 0.8), 1.24, pi + 2)
 		# Sign post + board at the edge, facing the town
 		var post_mat := _get_mat("sign_post", Color("#6e6259"), 0.7)
 		var board_mat := _get_mat("sign_board", Color("#2e5e4e"), 0.55)
@@ -1107,11 +1139,50 @@ func _build_water_tile(city: Dictionary, root: Node3D, x: int, y: int) -> void:
 		if nb != null and nb.terrain != Constants.TERRAIN.WATER:
 			_add_box(root, bank_sizes[i], bank_offsets[i], wet_sand_mat)
 			_add_box(root, foam_sizes[i], foam_offsets[i], foam_mat)
+			# Rounded riverbank boulders on select edges (sprite sheet reference)
+			var h_rock: int = tile_hash(x, y, 70 + i)
+			if h_rock % 3 == 0:
+				var rock_mat := _get_textured_mat("river_boulder", Color("#767972"), "stone", 0.90, 0.0, 1.2, 0.5)
+				var side_shift: float = (float(h_rock % 10) / 10.0 - 0.5) * 1.1
+				var rpos: Vector3
+				if i == 0:
+					rpos = Vector3(side_shift, -0.04, -TILE_SIZE * 0.5 + 0.18)
+				elif i == 1:
+					rpos = Vector3(TILE_SIZE * 0.5 - 0.18, -0.04, side_shift)
+				elif i == 2:
+					rpos = Vector3(side_shift, -0.04, TILE_SIZE * 0.5 - 0.18)
+				else:
+					rpos = Vector3(-TILE_SIZE * 0.5 + 0.18, -0.04, side_shift)
+				var rsc: float = 0.12 + float((h_rock >> 4) % 10) * 0.012
+				_add_sphere(root, rsc, rpos, rock_mat, Vector3(1.25, 0.72, 1.05))
+				if h_rock % 2 == 0:
+					_add_sphere(root, rsc * 0.65, rpos + Vector3(0.16, -0.02, 0.10), rock_mat, Vector3(1.1, 0.68, 1.15))
+
+
+func _build_pine_tree(root: Node3D, pos: Vector3, scale_f: float, shade_idx: int) -> void:
+	# Tiered conifer/pine matching owner sprite sheet silhouette in natural muted greens
+	var trunk_mat := _get_textured_mat("tree_trunk_pbr", Color("#614330"), "wood", 0.92, 0.0, 1.2, 0.4)
+	_add_cyl(root, 0.05 * scale_f, 0.095 * scale_f, 0.34 * scale_f, pos + Vector3(0.0, 0.17 * scale_f, 0.0), trunk_mat, 8)
+	var pine_shades := [Color("#3b5c3c"), Color("#436741"), Color("#4d7248"), Color("#567a4e")]
+	var base_i: int = shade_idx % 2
+	var tiers := [
+		{"r_bot": 0.40, "r_top": 0.08, "h": 0.36, "y": 0.38, "c": pine_shades[base_i]},
+		{"r_bot": 0.33, "r_top": 0.06, "h": 0.34, "y": 0.58, "c": pine_shades[base_i + 1]},
+		{"r_bot": 0.25, "r_top": 0.05, "h": 0.32, "y": 0.76, "c": pine_shades[mini(3, base_i + 2)]},
+		{"r_bot": 0.16, "r_top": 0.015, "h": 0.28, "y": 0.92, "c": pine_shades[3]},
+	]
+	for ti in range(tiers.size()):
+		var td: Dictionary = tiers[ti]
+		var fmat := _get_foliage_mat("pine_sway_%d_%d" % [base_i, ti], td.c)
+		_add_cyl(root, float(td.r_top) * scale_f, float(td.r_bot) * scale_f, float(td.h) * scale_f, pos + Vector3(0.0, float(td.y) * scale_f, 0.0), fmat, 9)
 
 
 func _build_tree(root: Node3D, pos: Vector3, scale_f: float, pink: bool, shade_idx: int) -> void:
-	var trunk_mat := _get_mat("tree_trunk", Color("#6b4a36"), 0.9)
-	_add_cyl(root, 0.055 * scale_f, 0.085 * scale_f, 0.44 * scale_f, pos + Vector3(0.0, 0.22 * scale_f, 0.0), trunk_mat, 8)
+	var trunk_mat := _get_textured_mat("tree_trunk_pbr", Color("#614330"), "wood", 0.92, 0.0, 1.2, 0.4)
+	# Flared root trunk + angled main branches (owner sprite sheet reference)
+	_add_cyl(root, 0.055 * scale_f, 0.115 * scale_f, 0.46 * scale_f, pos + Vector3(0.0, 0.23 * scale_f, 0.0), trunk_mat, 8)
+	_add_cyl(root, 0.025 * scale_f, 0.045 * scale_f, 0.24 * scale_f, pos + Vector3(-0.08 * scale_f, 0.38 * scale_f, 0.03 * scale_f), trunk_mat, 6).rotation.z = deg_to_rad(28.0)
+	_add_cyl(root, 0.025 * scale_f, 0.045 * scale_f, 0.22 * scale_f, pos + Vector3(0.08 * scale_f, 0.39 * scale_f, -0.02 * scale_f), trunk_mat, 6).rotation.z = deg_to_rad(-25.0)
 
 	var c_main: Color
 	var c_hi: Color
@@ -1125,10 +1196,11 @@ func _build_tree(root: Node3D, pos: Vector3, scale_f: float, pink: bool, shade_i
 	var mat_main := _get_foliage_mat("fol_sway_%s_%d" % ["p" if pink else "g", shade_idx % 3], c_main)
 	var mat_hi := _get_foliage_mat("fol_sway_hi_%s" % ["p" if pink else "g"], c_hi)
 
-	_add_sphere(root, 0.30 * scale_f, pos + Vector3(0.0, 0.56 * scale_f, 0.0), mat_main, Vector3(1.05, 0.88, 1.05))
-	_add_sphere(root, 0.21 * scale_f, pos + Vector3(-0.15 * scale_f, 0.50 * scale_f, 0.10 * scale_f), mat_main)
-	_add_sphere(root, 0.20 * scale_f, pos + Vector3(0.14 * scale_f, 0.52 * scale_f, -0.09 * scale_f), mat_hi)
-	_add_sphere(root, 0.17 * scale_f, pos + Vector3(-0.04 * scale_f, 0.72 * scale_f, -0.02 * scale_f), mat_hi)
+	_add_sphere(root, 0.31 * scale_f, pos + Vector3(0.0, 0.58 * scale_f, 0.0), mat_main, Vector3(1.10, 0.88, 1.08))
+	_add_sphere(root, 0.22 * scale_f, pos + Vector3(-0.18 * scale_f, 0.52 * scale_f, 0.11 * scale_f), mat_main)
+	_add_sphere(root, 0.21 * scale_f, pos + Vector3(0.17 * scale_f, 0.53 * scale_f, -0.10 * scale_f), mat_hi)
+	_add_sphere(root, 0.18 * scale_f, pos + Vector3(-0.04 * scale_f, 0.75 * scale_f, -0.03 * scale_f), mat_hi)
+	_add_sphere(root, 0.16 * scale_f, pos + Vector3(0.10 * scale_f, 0.68 * scale_f, 0.14 * scale_f), mat_main)
 
 
 func _build_forest(root: Node3D, x: int, y: int, variant: int) -> void:
@@ -1146,9 +1218,14 @@ func _build_forest(root: Node3D, x: int, y: int, variant: int) -> void:
 			0.0,
 			(float((hi >> 5) % 20) / 20.0 - 0.5) * 0.22
 		)
-		var is_pink: bool = (hi % 10) < 1 # ~10% pale blossom accent trees
-		var sc: float = 1.12 + float(hi % 30) * 0.012
-		_build_tree(root, pos, sc, is_pink, hi)
+		var sc: float = 1.10 + float(hi % 30) * 0.012
+		var roll: int = hi % 20
+		if roll < 2:
+			_build_tree(root, pos, sc, true, hi) # ~10% pale blossom accent
+		elif roll < 13:
+			_build_pine_tree(root, pos, sc * 1.05, hi) # ~55% layered pine
+		else:
+			_build_tree(root, pos, sc, false, hi) # ~35% deciduous green
 
 
 func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: int, y: int) -> void:
@@ -1163,20 +1240,35 @@ func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: 
 	var road_w: float = 1.06 if tier == 0 else (1.38 if tier == 1 else 1.66)
 	var curb_w: float = road_w + 0.20
 
-	var curb_mat := _get_mat("bridge_deck" if is_bridge else "road_curb", Color("#b3a58c") if is_bridge else Color("#c9c2b2"), 0.82)
+	var curb_mat := _get_textured_mat("bridge_deck_pbr" if is_bridge else "road_curb_pbr", Color("#a98b6d") if is_bridge else Color("#c9c2b2"), "wood" if is_bridge else "stone", 0.84, 0.0, 2.0, 0.35)
 	var asphalt_col: Color = Color("#4a4d52") if tier == 0 else (Color("#42464d") if tier == 1 else Color("#3a3e45"))
 	if is_bridge:
-		asphalt_col = asphalt_col.lightened(0.08)
+		asphalt_col = asphalt_col.lightened(0.06)
 	var asphalt_mat := _get_textured_mat("asphalt_pbr_t%d_%s" % [tier, "b" if is_bridge else "r"], asphalt_col, "asphalt", 0.84, 0.0, 2.0, 0.40)
 	var stripe_mat := _get_mat("road_stripe", Color("#e8d9ae"), 0.6)
 	var median_mat := _get_mat("road_median", Color("#b5afa2"), 0.80)
 
 	if is_bridge:
-		# Support piers into water
-		var pier_mat := _get_mat("bridge_pier", Color("#9a8a72"), 0.85)
-		_add_box(root, Vector3(0.28, 0.56, 0.28), Vector3(-0.55, -0.14, -0.55), pier_mat)
-		_add_box(root, Vector3(0.28, 0.56, 0.28), Vector3(0.55, -0.14, 0.55), pier_mat)
-		_add_box(root, Vector3(TILE_SIZE - 0.12, 0.10, TILE_SIZE - 0.12), Vector3(0.0, base_y - 0.02, 0.0), curb_mat)
+		# Stone masonry piers/abutments & subtle arched timber-stone deck (sprite sheet reference)
+		var pier_mat := _get_textured_mat("bridge_pier_pbr", Color("#9a8b78"), "stone", 0.86, 0.0, 1.5, 0.50)
+		var timber_mat := _get_textured_mat("bridge_timber_pbr", Color("#8a6244"), "wood", 0.82, 0.0, 2.0, 0.42)
+		var ew_bridge: bool = (e or w) and not (n or s)
+		if ew_bridge:
+			_add_box(root, Vector3(0.32, 0.58, road_w + 0.34), Vector3(-0.84, -0.14, 0.0), pier_mat)
+			_add_box(root, Vector3(0.32, 0.58, road_w + 0.34), Vector3(0.84, -0.14, 0.0), pier_mat)
+			# Side stone arch spandrels
+			for sz in [-road_w * 0.5 - 0.14, road_w * 0.5 + 0.14]:
+				_add_box(root, Vector3(0.55, 0.24, 0.14), Vector3(-0.52, 0.01, sz), pier_mat)
+				_add_box(root, Vector3(0.55, 0.24, 0.14), Vector3(0.52, 0.01, sz), pier_mat)
+				_add_box(root, Vector3(0.82, 0.12, 0.16), Vector3(0.0, 0.11, sz), pier_mat)
+		else:
+			_add_box(root, Vector3(road_w + 0.34, 0.58, 0.32), Vector3(0.0, -0.14, -0.84), pier_mat)
+			_add_box(root, Vector3(road_w + 0.34, 0.58, 0.32), Vector3(0.0, -0.14, 0.84), pier_mat)
+			for sx in [-road_w * 0.5 - 0.14, road_w * 0.5 + 0.14]:
+				_add_box(root, Vector3(0.14, 0.24, 0.55), Vector3(sx, 0.01, -0.52), pier_mat)
+				_add_box(root, Vector3(0.14, 0.24, 0.55), Vector3(sx, 0.01, 0.52), pier_mat)
+				_add_box(root, Vector3(0.16, 0.12, 0.82), Vector3(sx, 0.11, 0.0), pier_mat)
+		_add_box(root, Vector3(TILE_SIZE - 0.06, 0.10, TILE_SIZE - 0.06), Vector3(0.0, base_y - 0.02, 0.0), timber_mat)
 	else:
 		_add_box(root, Vector3(curb_w, 0.04, curb_w), Vector3(0.0, 0.02, 0.0), curb_mat)
 		if n:
@@ -1228,17 +1320,30 @@ func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: 
 		_add_cyl(root, 0.022, 0.03, 0.68, Vector3(lx, base_y + 0.34, lz), pole_mat, 6)
 		_add_sphere(root, 0.055, Vector3(lx, base_y + 0.70, lz), _lamp_bulb_mat)
 
-	# Bridge railings
+	# Bridge wooden post-and-rail balustrades
 	if is_bridge:
-		var rail_mat := _get_mat("bridge_rail", Color("#ddd8cc"), 0.6)
+		var rail_mat := _get_textured_mat("bridge_rail_wood", Color("#7c583c"), "wood", 0.80, 0.0, 1.5, 0.35)
+		var post_mat := _get_textured_mat("bridge_post_stone", Color("#b2a38d"), "stone", 0.82, 0.0, 1.0, 0.40)
 		if not n:
-			_add_box(root, Vector3(TILE_SIZE - 0.16, 0.18, 0.07), Vector3(0.0, base_y + 0.12, -road_w * 0.5 - 0.08), rail_mat)
+			_add_box(root, Vector3(TILE_SIZE - 0.12, 0.09, 0.08), Vector3(0.0, base_y + 0.22, -road_w * 0.5 - 0.10), rail_mat)
+			_add_box(root, Vector3(TILE_SIZE - 0.12, 0.06, 0.06), Vector3(0.0, base_y + 0.12, -road_w * 0.5 - 0.10), rail_mat)
+			for px in [-0.82, 0.0, 0.82]:
+				_add_box(root, Vector3(0.11, 0.30, 0.11), Vector3(px, base_y + 0.15, -road_w * 0.5 - 0.10), post_mat)
 		if not s:
-			_add_box(root, Vector3(TILE_SIZE - 0.16, 0.18, 0.07), Vector3(0.0, base_y + 0.12, road_w * 0.5 + 0.08), rail_mat)
+			_add_box(root, Vector3(TILE_SIZE - 0.12, 0.09, 0.08), Vector3(0.0, base_y + 0.22, road_w * 0.5 + 0.10), rail_mat)
+			_add_box(root, Vector3(TILE_SIZE - 0.12, 0.06, 0.06), Vector3(0.0, base_y + 0.12, road_w * 0.5 + 0.10), rail_mat)
+			for px in [-0.82, 0.0, 0.82]:
+				_add_box(root, Vector3(0.11, 0.30, 0.11), Vector3(px, base_y + 0.15, road_w * 0.5 + 0.10), post_mat)
 		if not w and (n or s):
-			_add_box(root, Vector3(0.07, 0.18, TILE_SIZE - 0.16), Vector3(-road_w * 0.5 - 0.08, base_y + 0.12, 0.0), rail_mat)
+			_add_box(root, Vector3(0.08, 0.09, TILE_SIZE - 0.12), Vector3(-road_w * 0.5 - 0.10, base_y + 0.22, 0.0), rail_mat)
+			_add_box(root, Vector3(0.06, 0.06, TILE_SIZE - 0.12), Vector3(-road_w * 0.5 - 0.10, base_y + 0.12, 0.0), rail_mat)
+			for pz in [-0.82, 0.0, 0.82]:
+				_add_box(root, Vector3(0.11, 0.30, 0.11), Vector3(-road_w * 0.5 - 0.10, base_y + 0.15, pz), post_mat)
 		if not e and (n or s):
-			_add_box(root, Vector3(0.07, 0.18, TILE_SIZE - 0.16), Vector3(road_w * 0.5 + 0.08, base_y + 0.12, 0.0), rail_mat)
+			_add_box(root, Vector3(0.08, 0.09, TILE_SIZE - 0.12), Vector3(road_w * 0.5 + 0.10, base_y + 0.22, 0.0), rail_mat)
+			_add_box(root, Vector3(0.06, 0.06, TILE_SIZE - 0.12), Vector3(road_w * 0.5 + 0.10, base_y + 0.12, 0.0), rail_mat)
+			for pz in [-0.82, 0.0, 0.82]:
+				_add_box(root, Vector3(0.11, 0.30, 0.11), Vector3(road_w * 0.5 + 0.10, base_y + 0.15, pz), post_mat)
 
 
 func _build_zone_plot_frame(root: Node3D, color: Color, key: String) -> void:
@@ -1254,46 +1359,91 @@ func _build_zone_plot_frame(root: Node3D, color: Color, key: String) -> void:
 			_add_box(root, Vector3(0.09, 0.16, 0.09), Vector3(sx, 0.08, sz), frame_mat)
 
 
-func _build_house(root: Node3D, pos: Vector3, footprint: Vector2, wall_h: float, roof_h: float, roof_idx: int, powered: bool, rot_y: float = 0.0) -> void:
+func _build_house(root: Node3D, pos: Vector3, footprint: Vector2, wall_h: float, roof_h: float, roof_idx: int, powered: bool, rot_y: float = 0.0, add_dormer: bool = false, add_porch: bool = false) -> void:
 	var house := Node3D.new()
 	house.position = pos
 	house.rotation.y = rot_y
 	house.scale = Vector3(1.22, 1.35, 1.22)
 	root.add_child(house)
 
-	var wall_shades := [Color("#ece2d0"), Color("#e2d7c3"), Color("#dfd0ba")]
+	var wall_shades := [Color("#e6dcc9"), Color("#dbd0ba"), Color("#d2c3aa")]
 	var w_idx: int = roof_idx % wall_shades.size()
-	var wall_mat := _get_textured_mat("house_wall_pbr_%d" % w_idx, wall_shades[w_idx], "wall", 0.84, 0.0, 1.2, 0.25)
-	var roof_mat := _get_textured_mat("roof_pbr_%d" % roof_idx, ROOF_COLORS[roof_idx % ROOF_COLORS.size()], "roof", 0.68, 0.0, 1.8, 0.55)
-	var chimney_mat := _get_textured_mat("chimney_pbr", Color("#8a5a48"), "brick", 0.88, 0.0, 1.5, 0.4)
+	var wall_mat := _get_textured_mat("house_wall_pbr_%d" % w_idx, wall_shades[w_idx], "wall", 0.84, 0.0, 1.2, 0.28)
+	var roof_mat := _get_textured_mat("roof_pbr_%d" % roof_idx, ROOF_COLORS[roof_idx % ROOF_COLORS.size()], "roof", 0.68, 0.0, 1.8, 0.62)
+	var stone_mat := _get_textured_mat("house_stone_pbr", Color("#a89f90"), "stone", 0.88, 0.0, 1.6, 0.45)
+	var timber_mat := _get_textured_mat("house_timber_pbr", Color("#6b4c37"), "wood", 0.86, 0.0, 1.4, 0.35)
+	var door_mat := _get_textured_mat("house_door_pbr", Color("#7c5338"), "wood", 0.78, 0.0, 1.0, 0.30)
+	var chimney_mat := _get_textured_mat("chimney_pbr", Color("#8a5846"), "brick", 0.88, 0.0, 1.5, 0.45)
+	var bush_mat := _get_mat("fol_g_1", GREEN_FOLIAGE[1], 0.82)
 	var win_mat := _win_lit_mat if powered else _win_unlit_mat
 
-	# Walls
-	_add_box(house, Vector3(footprint.x, wall_h, footprint.y), Vector3(0.0, wall_h * 0.5, 0.0), wall_mat)
+	# Stone foundation plinth
+	var plinth_h: float = 0.075
+	_add_box(house, Vector3(footprint.x + 0.05, plinth_h, footprint.y + 0.05), Vector3(0.0, plinth_h * 0.5, 0.0), stone_mat)
 
-	# Pitched gable roof
+	# Walls above stone plinth
+	var wall_base: float = plinth_h
+	_add_box(house, Vector3(footprint.x, wall_h, footprint.y), Vector3(0.0, wall_base + wall_h * 0.5, 0.0), wall_mat)
+
+	# Timber corner framing posts (half-timbered cottage reference)
+	var hx: float = footprint.x * 0.5
+	var hz: float = footprint.y * 0.5
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			_add_box(house, Vector3(0.045, wall_h + 0.01, 0.045), Vector3(sx * hx, wall_base + wall_h * 0.5, sz * hz), timber_mat)
+
+	# Pitched gable roof + ridge beam overhang
+	var roof_y: float = wall_base + wall_h + roof_h * 0.5 - 0.02
 	_add_prism_roof(
 		house,
-		Vector3(footprint.x + 0.14, roof_h, footprint.y + 0.14),
-		Vector3(0.0, wall_h + roof_h * 0.5 - 0.02, 0.0),
+		Vector3(footprint.x + 0.16, roof_h, footprint.y + 0.16),
+		Vector3(0.0, roof_y, 0.0),
 		roof_mat
 	)
+	_add_box(house, Vector3(0.05, 0.045, footprint.y + 0.18), Vector3(0.0, wall_base + wall_h + roof_h - 0.02, 0.0), timber_mat)
 
-	# Chimney
-	_add_box(house, Vector3(0.11, roof_h * 0.85, 0.11), Vector3(footprint.x * 0.28, wall_h + roof_h * 0.48, -footprint.y * 0.22), chimney_mat)
+	# Optional dormer window on pitched roof (sprite sheet Row 1 cols 3–4)
+	if add_dormer:
+		_add_box(house, Vector3(0.22, 0.18, 0.22), Vector3(footprint.x * 0.18, wall_base + wall_h + roof_h * 0.34, footprint.y * 0.24), wall_mat)
+		_add_prism_roof(house, Vector3(0.26, 0.12, 0.26), Vector3(footprint.x * 0.18, wall_base + wall_h + roof_h * 0.34 + 0.13, footprint.y * 0.24), roof_mat)
+		_add_box(house, Vector3(0.11, 0.10, 0.03), Vector3(footprint.x * 0.18, wall_base + wall_h + roof_h * 0.34, footprint.y * 0.24 + 0.115), win_mat)
 
-	# Glowing windows on front (+Z) and back (-Z) and sides
-	var win_w: float = 0.14
-	var win_h: float = minf(0.18, wall_h * 0.48)
-	var win_y: float = wall_h * 0.52
+	# Brick chimney with stone cap
+	var ch_pos := Vector3(footprint.x * 0.28, wall_base + wall_h + roof_h * 0.50, -footprint.y * 0.20)
+	_add_box(house, Vector3(0.12, roof_h * 0.90, 0.12), ch_pos, chimney_mat)
+	_add_box(house, Vector3(0.155, 0.035, 0.155), Vector3(ch_pos.x, wall_base + wall_h + roof_h * 0.95, ch_pos.z), stone_mat)
+
+	# Wooden front door + doorstep + warm wall lantern
+	_add_box(house, Vector3(0.16, 0.24, 0.04), Vector3(0.0, wall_base + 0.12, hz + 0.015), door_mat)
+	_add_box(house, Vector3(0.22, 0.045, 0.12), Vector3(0.0, 0.022, hz + 0.06), stone_mat)
+	if powered:
+		_add_sphere(house, 0.026, Vector3(0.11, wall_base + 0.21, hz + 0.045), _lamp_bulb_mat)
+
+	# Optional wooden covered porch (sprite sheet Row 1 col 2)
+	if add_porch:
+		_add_box(house, Vector3(0.38, 0.04, 0.20), Vector3(0.0, plinth_h - 0.01, hz + 0.12), timber_mat)
+		_add_box(house, Vector3(0.40, 0.04, 0.22), Vector3(0.0, wall_base + 0.28, hz + 0.12), roof_mat)
+		_add_cyl(house, 0.018, 0.02, 0.28, Vector3(-0.16, wall_base + 0.14, hz + 0.19), timber_mat, 6)
+		_add_cyl(house, 0.018, 0.02, 0.28, Vector3(0.16, wall_base + 0.14, hz + 0.19), timber_mat, 6)
+
+	# Glowing windows on front (+Z), back (-Z) and sides with tiny flower boxes
+	var win_w: float = 0.13
+	var win_h: float = minf(0.16, wall_h * 0.44)
+	var win_y: float = wall_base + wall_h * 0.56
 	var cols: int = 2 if footprint.x < 0.95 else 3
 	for c in range(cols):
 		var wx: float = ((float(c) + 0.5) / float(cols) - 0.5) * (footprint.x * 0.72)
-		_add_box(house, Vector3(win_w, win_h, 0.03), Vector3(wx, win_y, footprint.y * 0.5 + 0.012), win_mat)
-		_add_box(house, Vector3(win_w, win_h, 0.03), Vector3(wx, win_y, -footprint.y * 0.5 - 0.012), win_mat)
-	# Side windows
-	_add_box(house, Vector3(0.03, win_h, win_w), Vector3(footprint.x * 0.5 + 0.012, win_y, 0.0), win_mat)
-	_add_box(house, Vector3(0.03, win_h, win_w), Vector3(-footprint.x * 0.5 - 0.012, win_y, 0.0), win_mat)
+		if absf(wx) < 0.12 and cols == 3:
+			_add_box(house, Vector3(win_w, win_h, 0.03), Vector3(wx, win_y + 0.05, hz + 0.012), win_mat)
+		else:
+			_add_box(house, Vector3(win_w, win_h, 0.03), Vector3(wx, win_y, hz + 0.012), win_mat)
+			_add_box(house, Vector3(win_w + 0.03, 0.035, 0.055), Vector3(wx, win_y - win_h * 0.58, hz + 0.03), timber_mat)
+			_add_sphere(house, 0.028, Vector3(wx, win_y - win_h * 0.58 + 0.03, hz + 0.035), bush_mat, Vector3(1.8, 0.75, 0.9))
+		_add_box(house, Vector3(win_w, win_h, 0.03), Vector3(wx, win_y, -hz - 0.012), win_mat)
+	# Side windows & gable attic window
+	_add_box(house, Vector3(0.03, win_h, win_w), Vector3(hx + 0.012, win_y, 0.0), win_mat)
+	_add_box(house, Vector3(0.03, win_h, win_w), Vector3(-hx - 0.012, win_y, 0.0), win_mat)
+	_add_box(house, Vector3(0.09, 0.09, 0.03), Vector3(0.0, wall_base + wall_h + roof_h * 0.34, hz + 0.04), win_mat)
 
 
 func _build_residential(root: Node3D, tile: Dictionary) -> void:
@@ -1309,50 +1459,63 @@ func _build_residential(root: Node3D, tile: Dictionary) -> void:
 	var r3: int = (h0 + 2) % ROOF_COLORS.size()
 
 	# Warm stone front path, garden bush, and low wooden yard fence
-	var path_mat := _get_mat("sand_path", Color("#d9cbae"), 0.85)
-	_add_box(root, Vector3(0.24, 0.02, 0.45), Vector3(0.0, 0.01, 0.68), path_mat)
+	var path_mat := _get_textured_mat("sand_path_pbr", Color("#d4c5a6"), "stone", 0.86, 0.0, 1.5, 0.32)
+	_add_box(root, Vector3(0.24, 0.025, 0.45), Vector3(0.0, 0.012, 0.68), path_mat)
 	var bush_mat := _get_mat("fol_g_1", GREEN_FOLIAGE[1], 0.82)
 	_add_sphere(root, 0.13, Vector3(-0.62, 0.11, 0.62), bush_mat)
 	if level <= 2:
-		var fence_mat := _get_mat("wood_fence", Color("#8a735a"), 0.88)
+		var fence_mat := _get_textured_mat("wood_fence_pbr", Color("#7c624a"), "wood", 0.88, 0.0, 2.0, 0.35)
 		_add_box(root, Vector3(0.55, 0.12, 0.04), Vector3(-0.56, 0.06, 0.86), fence_mat)
 		_add_box(root, Vector3(0.55, 0.12, 0.04), Vector3(0.56, 0.06, 0.86), fence_mat)
 		_add_box(root, Vector3(0.04, 0.12, 1.72), Vector3(-0.86, 0.06, 0.0), fence_mat)
 		_add_box(root, Vector3(0.04, 0.12, 1.72), Vector3(0.86, 0.06, 0.0), fence_mat)
 
 	if level == 1:
-		_build_house(root, Vector3(-0.42, 0.0, -0.34), Vector2(0.74, 0.68), 0.42, 0.34, r1, powered, 0.0)
-		_build_house(root, Vector3(0.42, 0.0, 0.32), Vector2(0.74, 0.68), 0.44, 0.34, r2, powered, deg_to_rad(90.0))
+		_build_house(root, Vector3(-0.42, 0.0, -0.34), Vector2(0.74, 0.68), 0.38, 0.34, r1, powered, 0.0, false, (h0 % 2 == 0))
+		_build_house(root, Vector3(0.42, 0.0, 0.32), Vector2(0.74, 0.68), 0.40, 0.34, r2, powered, deg_to_rad(90.0), false, (h0 % 2 == 1))
 	elif level == 2:
-		_build_house(root, Vector3(-0.44, 0.0, -0.40), Vector2(0.72, 0.66), 0.50, 0.36, r1, powered, 0.0)
-		_build_house(root, Vector3(0.44, 0.0, -0.40), Vector2(0.72, 0.66), 0.52, 0.36, r2, powered, deg_to_rad(90.0))
-		_build_house(root, Vector3(0.0, 0.0, 0.42), Vector2(1.16, 0.68), 0.58, 0.40, r3, powered, 0.0)
+		_build_house(root, Vector3(-0.44, 0.0, -0.40), Vector2(0.72, 0.66), 0.46, 0.36, r1, powered, 0.0, true, false)
+		_build_house(root, Vector3(0.44, 0.0, -0.40), Vector2(0.72, 0.66), 0.48, 0.36, r2, powered, deg_to_rad(90.0), false, true)
+		_build_house(root, Vector3(0.0, 0.0, 0.42), Vector2(1.16, 0.68), 0.54, 0.40, r3, powered, 0.0, true, false)
 	else:
-		# Lv 3 apartment residence with balconies, textured walls/roof & rooftop garden
-		var wall_mat := _get_textured_mat("house_wall_pbr_0", Color("#ece2d0"), "wall", 0.82, 0.0, 1.6, 0.28)
-		var roof_mat := _get_textured_mat("roof_pbr_%d" % r1, ROOF_COLORS[r1], "roof", 0.66, 0.0, 2.0, 0.55)
+		# Lv 3 townhouse residence with stone plinth, timber trim, balconies, dormers & rooftop garden
+		var wall_mat := _get_textured_mat("house_wall_pbr_0", Color("#e6dcc9"), "wall", 0.82, 0.0, 1.6, 0.28)
+		var stone_mat := _get_textured_mat("house_stone_pbr", Color("#a89f90"), "stone", 0.88, 0.0, 1.8, 0.42)
+		var roof_mat := _get_textured_mat("roof_pbr_%d" % r1, ROOF_COLORS[r1], "roof", 0.66, 0.0, 2.0, 0.60)
+		var timber_mat := _get_textured_mat("house_timber_pbr", Color("#6b4c37"), "wood", 0.84, 0.0, 1.5, 0.32)
 		var balc_mat := _get_mat("apt_balcony", Color("#b8ad99"), 0.72)
 		var win_mat := _win_lit_mat if powered else _win_unlit_mat
 
-		_add_box(root, Vector3(1.48, 1.38, 1.36), Vector3(0.0, 0.69, 0.0), wall_mat)
-		_add_prism_roof(root, Vector3(1.60, 0.56, 1.48), Vector3(0.0, 1.38 + 0.26, 0.0), roof_mat)
+		_add_box(root, Vector3(1.56, 0.14, 1.44), Vector3(0.0, 0.07, 0.0), stone_mat)
+		_add_box(root, Vector3(1.48, 1.28, 1.36), Vector3(0.0, 0.78, 0.0), wall_mat)
+		_add_box(root, Vector3(1.54, 0.06, 1.42), Vector3(0.0, 0.70, 0.0), timber_mat)
+		_add_prism_roof(root, Vector3(1.62, 0.58, 1.50), Vector3(0.0, 1.42 + 0.27, 0.0), roof_mat)
+		# Roof dormers
+		_add_box(root, Vector3(0.28, 0.22, 0.26), Vector3(-0.36, 1.56, 0.44), wall_mat)
+		_add_box(root, Vector3(0.16, 0.12, 0.03), Vector3(-0.36, 1.56, 0.58), win_mat)
+		_add_box(root, Vector3(0.28, 0.22, 0.26), Vector3(0.36, 1.56, 0.44), wall_mat)
+		_add_box(root, Vector3(0.16, 0.12, 0.03), Vector3(0.36, 1.56, 0.58), win_mat)
+		# Front entrance door + canopy
+		_add_box(root, Vector3(0.28, 0.34, 0.05), Vector3(0.0, 0.24, 0.69), timber_mat)
+		_add_box(root, Vector3(0.42, 0.06, 0.18), Vector3(0.0, 0.44, 0.76), roof_mat)
 		# Balconies on second floor
-		_add_box(root, Vector3(0.38, 0.08, 0.16), Vector3(-0.38, 0.82, 0.74), balc_mat)
-		_add_box(root, Vector3(0.38, 0.08, 0.16), Vector3(0.38, 0.82, 0.74), balc_mat)
-		_add_box(root, Vector3(0.38, 0.10, 0.03), Vector3(-0.38, 0.89, 0.81), balc_mat)
-		_add_box(root, Vector3(0.38, 0.10, 0.03), Vector3(0.38, 0.89, 0.81), balc_mat)
-
+		_add_box(root, Vector3(0.38, 0.08, 0.18), Vector3(-0.38, 0.84, 0.74), balc_mat)
+		_add_box(root, Vector3(0.38, 0.08, 0.18), Vector3(0.38, 0.84, 0.74), balc_mat)
+		_add_box(root, Vector3(0.38, 0.12, 0.03), Vector3(-0.38, 0.92, 0.82), timber_mat)
+		_add_box(root, Vector3(0.38, 0.12, 0.03), Vector3(0.38, 0.92, 0.82), timber_mat)
 		# Rooftop planter + blossom shrubs
 		var planter_mat := _get_mat("rooftop_green", Color("#597d4b"), 0.8)
 		var pink_mat := _get_mat("fol_p_2", PINK_FOLIAGE[2], 0.8)
-		_add_box(root, Vector3(0.56, 0.08, 0.32), Vector3(0.0, 1.42, 0.46), planter_mat)
-		_add_sphere(root, 0.11, Vector3(-0.15, 1.51, 0.46), pink_mat)
-		_add_sphere(root, 0.10, Vector3(0.15, 1.50, 0.46), pink_mat)
+		_add_box(root, Vector3(0.56, 0.08, 0.32), Vector3(0.0, 1.44, 0.46), planter_mat)
+		_add_sphere(root, 0.11, Vector3(-0.15, 1.53, 0.46), pink_mat)
+		_add_sphere(root, 0.10, Vector3(0.15, 1.52, 0.46), pink_mat)
 
 		for row in range(2):
-			var wy: float = 0.42 + float(row) * 0.55
+			var wy: float = 0.44 + float(row) * 0.56
 			for col in range(3):
 				var wx: float = -0.38 + float(col) * 0.38
+				if row == 0 and col == 1:
+					continue
 				_add_box(root, Vector3(0.18, 0.20, 0.03), Vector3(wx, wy, 0.69), win_mat)
 				_add_box(root, Vector3(0.18, 0.20, 0.03), Vector3(wx, wy, -0.69), win_mat)
 			for col_s in range(2):
@@ -1362,7 +1525,7 @@ func _build_residential(root: Node3D, tile: Dictionary) -> void:
 
 
 func _build_commercial(root: Node3D, tile: Dictionary) -> void:
-	var pad_mat := _get_mat("comm_pad", Color("#c4c8c4"), 0.84)
+	var pad_mat := _get_textured_mat("comm_pad_pbr", Color("#bfb9ac"), "stone", 0.85, 0.0, 2.0, 0.32)
 	_add_box(root, Vector3(1.82, 0.03, 1.82), Vector3(0.0, 0.015, 0.0), pad_mat)
 
 	var level: int = int(tile.level)
@@ -1373,47 +1536,60 @@ func _build_commercial(root: Node3D, tile: Dictionary) -> void:
 	var powered: bool = bool(tile.powered)
 	var win_mat := _win_lit_mat if powered else _win_unlit_mat
 	var h0: int = tile_hash(int(tile.x), int(tile.y), 5)
-	var awning_idx: int = h0 % AWNING_COLORS.size()
-	var awning_mat := _get_mat("awning_%d" % awning_idx, AWNING_COLORS[awning_idx], 0.65)
+	var use_slate_awning: bool = (h0 % 2) == 1
+	var awning_tex: String = "awning_slate" if use_slate_awning else "awning_terracotta"
+	var awning_mat := _get_textured_mat("shop_awning_%s" % awning_tex, Color.WHITE, awning_tex, 0.72, 0.0, 1.0, 0.25)
+	var timber_mat := _get_textured_mat("house_timber_pbr", Color("#6b4c37"), "wood", 0.82, 0.0, 1.5, 0.35)
 	var blue_mat := _get_textured_mat("comm_blue_pbr", Color("#5d7d94"), "wall", 0.58, 0.05, 1.5, 0.22)
 	var sky_mat := _get_mat("comm_sky", Color("#7d94a6"), 0.4)
-	var white_mat := _get_textured_mat("comm_wall_pbr", Color("#ede8dc"), "wall", 0.80, 0.0, 1.4, 0.22)
-	var brass_mat := _get_mat("comm_brass", Color("#b89d6c"), 0.42, 0.45)
+	var white_mat := _get_textured_mat("comm_wall_pbr", Color("#e5d9c3"), "wall", 0.80, 0.0, 1.4, 0.24)
+	var trim_mat := _get_mat("comm_trim", Color("#b89566"), 0.52, 0.25)
+	var bush_mat := _get_mat("fol_g_1", GREEN_FOLIAGE[1], 0.82)
 
 	if level == 1:
-		# Cozy shopfront (магазин) with striped awning, brass sign trim, and patio umbrella
-		_add_box(root, Vector3(1.42, 0.92, 1.28), Vector3(0.0, 0.46, 0.0), white_mat)
-		_add_box(root, Vector3(1.50, 0.16, 1.36), Vector3(0.0, 0.98, 0.0), blue_mat)
-		_add_box(root, Vector3(1.32, 0.06, 1.18), Vector3(0.0, 1.08, 0.0), sky_mat)
-
-		# Awning over front (+Z)
-		_add_box(root, Vector3(1.40, 0.08, 0.30), Vector3(0.0, 0.62, 0.76), awning_mat)
-		for i in range(3):
-			_add_box(root, Vector3(0.14, 0.085, 0.29), Vector3(-0.36 + float(i) * 0.36, 0.482, 0.66), white_mat)
-
-		# Sidewalk patio umbrella + warm sign board
-		_add_cyl(root, 0.015, 0.015, 0.36, Vector3(0.66, 0.18, 0.78), brass_mat, 6)
-		_add_cyl(root, 0.03, 0.22, 0.09, Vector3(0.66, 0.36, 0.78), awning_mat, 8)
-		_add_box(root, Vector3(0.76, 0.18, 0.06), Vector3(0.0, 0.98, 0.70), brass_mat)
-		_add_box(root, Vector3(0.42, 0.28, 0.03), Vector3(-0.36, 0.34, 0.65), win_mat)
-		_add_box(root, Vector3(0.42, 0.28, 0.03), Vector3(0.36, 0.34, 0.65), win_mat)
-		_add_box(root, Vector3(0.42, 0.24, 0.03), Vector3(0.0, 0.46, -0.65), win_mat)
+		# Corner bakery/shopfront matching sprite sheet Row 2 col 1 in muted palette
+		_add_box(root, Vector3(1.42, 0.88, 1.28), Vector3(0.0, 0.44, 0.0), white_mat)
+		_add_box(root, Vector3(1.52, 0.14, 1.38), Vector3(0.0, 0.94, 0.0), trim_mat)
+		_add_box(root, Vector3(1.30, 0.06, 1.16), Vector3(0.0, 1.03, 0.0), pad_mat)
+		# Roof chimney / vent hatch
+		_add_box(root, Vector3(0.24, 0.18, 0.22), Vector3(0.32, 1.12, -0.22), timber_mat)
+		# Corner wood pilasters
+		for sx in [-0.71, 0.71]:
+			_add_box(root, Vector3(0.06, 0.88, 0.06), Vector3(sx, 0.44, 0.64), timber_mat)
+		# Sloped striped awning over front (+Z)
+		var awn := _add_box(root, Vector3(1.42, 0.06, 0.36), Vector3(0.0, 0.60, 0.78), awning_mat)
+		awn.rotation.x = deg_to_rad(22.0)
+		# Wooden shopfront door + framed glowing display windows
+		_add_box(root, Vector3(0.28, 0.42, 0.04), Vector3(0.0, 0.21, 0.65), timber_mat)
+		_add_box(root, Vector3(0.26, 0.025, 0.16), Vector3(0.0, 0.032, 0.76), trim_mat)
+		_add_box(root, Vector3(0.42, 0.32, 0.03), Vector3(-0.42, 0.34, 0.65), win_mat)
+		_add_box(root, Vector3(0.42, 0.32, 0.03), Vector3(0.42, 0.34, 0.65), win_mat)
+		_add_box(root, Vector3(0.42, 0.26, 0.03), Vector3(0.0, 0.46, -0.65), win_mat)
+		# Sidewalk planter boxes & chalkboard A-frame sign
+		_add_box(root, Vector3(0.34, 0.12, 0.18), Vector3(0.46, 0.08, 0.78), timber_mat)
+		_add_sphere(root, 0.085, Vector3(0.38, 0.17, 0.78), bush_mat)
+		_add_sphere(root, 0.08, Vector3(0.54, 0.17, 0.78), bush_mat)
+		var board_mat := _get_mat("shop_chalk", Color("#34393e"), 0.85)
+		var sign := _add_box(root, Vector3(0.18, 0.28, 0.04), Vector3(-0.66, 0.16, 0.78), board_mat, deg_to_rad(18.0))
+		sign.rotation.x = deg_to_rad(-10.0)
 	elif level == 2:
-		_add_box(root, Vector3(1.34, 1.12, 1.22), Vector3(0.0, 0.56, 0.0), blue_mat)
-		_add_box(root, Vector3(1.24, 0.44, 1.14), Vector3(0.0, 0.82, 0.0), sky_mat)
-		_add_box(root, Vector3(1.26, 0.09, 0.26), Vector3(0.0, 0.42, 0.70), awning_mat)
-		_add_box(root, Vector3(0.84, 0.12, 0.05), Vector3(0.0, 1.06, 0.64), brass_mat)
+		_add_box(root, Vector3(1.38, 0.12, 1.26), Vector3(0.0, 0.06, 0.0), pad_mat)
+		_add_box(root, Vector3(1.34, 1.12, 1.22), Vector3(0.0, 0.62, 0.0), blue_mat)
+		_add_box(root, Vector3(1.24, 0.44, 1.14), Vector3(0.0, 0.88, 0.0), sky_mat)
+		var awn2 := _add_box(root, Vector3(1.28, 0.07, 0.30), Vector3(0.0, 0.46, 0.72), awning_mat)
+		awn2.rotation.x = deg_to_rad(20.0)
+		_add_box(root, Vector3(0.84, 0.12, 0.05), Vector3(0.0, 1.12, 0.64), trim_mat)
 		for row in range(2):
 			for col in range(3):
-				_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(-0.36 + float(col) * 0.36, 0.28 + float(row) * 0.42, 0.62), win_mat)
-				_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(-0.36 + float(col) * 0.36, 0.28 + float(row) * 0.42, -0.62), win_mat)
+				_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(-0.36 + float(col) * 0.36, 0.32 + float(row) * 0.42, 0.62), win_mat)
+				_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(-0.36 + float(col) * 0.36, 0.32 + float(row) * 0.42, -0.62), win_mat)
 	else:
 		var navy_mat := _get_textured_mat("comm_navy_pbr", Color("#44566b"), "wall", 0.52, 0.12, 2.0, 0.20)
 		var glass_mat := _get_mat("comm_glass", Color("#a8bcc4"), 0.24, 0.35)
 		_add_box(root, Vector3(1.42, 1.10, 1.32), Vector3(0.0, 0.55, 0.0), navy_mat)
 		_add_box(root, Vector3(1.22, 0.55, 1.12), Vector3(0.0, 1.36, 0.0), blue_mat)
 		_add_box(root, Vector3(0.92, 0.18, 0.82), Vector3(0.0, 1.72, 0.0), glass_mat)
-		_add_box(root, Vector3(0.18, 0.36, 0.18), Vector3(0.0, 1.98, 0.0), brass_mat)
+		_add_box(root, Vector3(0.18, 0.36, 0.18), Vector3(0.0, 1.98, 0.0), trim_mat)
 		for row in range(3):
 			var wy: float = 0.28 + float(row) * 0.36
 			for col in range(3):
@@ -1422,7 +1598,7 @@ func _build_commercial(root: Node3D, tile: Dictionary) -> void:
 
 
 func _build_industrial(root: Node3D, tile: Dictionary) -> void:
-	var pad_mat := _get_mat("ind_pad", Color("#a39a8c"), 0.88)
+	var pad_mat := _get_textured_mat("ind_pad_pbr", Color("#a39a8c"), "stone", 0.88, 0.0, 2.0, 0.35)
 	_add_box(root, Vector3(1.82, 0.03, 1.82), Vector3(0.0, 0.015, 0.0), pad_mat)
 
 	var level: int = int(tile.level)
@@ -1432,35 +1608,50 @@ func _build_industrial(root: Node3D, tile: Dictionary) -> void:
 
 	var powered: bool = bool(tile.powered)
 	var win_mat := _win_lit_mat if powered else _win_unlit_mat
-	var wall_mat := _get_textured_mat("ind_wall_pbr_%d" % mini(2, level), Color("#6e675e") if level >= 2 else Color("#8a8175"), "brick", 0.88, 0.0, 2.0, 0.45)
-	var roof_mat := _get_textured_mat("ind_roof_pbr", Color("#a86a4a"), "roof", 0.72, 0.0, 1.8, 0.45)
-	var roof_dark_mat := _get_textured_mat("ind_roof_dark_pbr", Color("#96604a"), "roof", 0.72, 0.0, 1.8, 0.45)
-	var stack_mat := _get_mat("ind_stack", Color("#4c4844"), 0.85)
-	var band_mat := _get_mat("ind_band", Color("#b5654a"), 0.6)
-	var silo_mat := _get_mat("ind_silo", Color("#b8bcba"), 0.55, 0.25)
+	var wall_col: Color = Color("#7c4f41") if level >= 2 else Color("#93604e")
+	var wall_mat := _get_textured_mat("ind_brick_pbr_%d" % mini(2, level), wall_col, "brick", 0.86, 0.0, 2.2, 0.55)
+	var roof_mat := _get_textured_mat("ind_roof_pbr", Color("#64696e"), "roof", 0.72, 0.15, 1.8, 0.45)
+	var skylight_mat := _get_mat("ind_skylight", Color("#b8c8cc"), 0.25, 0.30)
+	var stack_mat := _get_textured_mat("ind_stack_pbr", Color("#8a5442"), "brick", 0.84, 0.0, 1.8, 0.48)
+	var iron_mat := _get_mat("ind_iron", Color("#4e5257"), 0.58, 0.45)
+	var door_mat := _get_mat("ind_garage", Color("#696f75"), 0.62, 0.38)
+	var pipe_mat := _get_mat("ind_pipe", Color("#85888a"), 0.52, 0.42)
 
-	# Factory main hall
+	# Factory main brick hall (sprite sheet Row 2 col 2)
 	_add_box(root, Vector3(1.48, 0.88, 1.36), Vector3(-0.08, 0.44, 0.06), wall_mat)
 
-	# Sawtooth terracotta roofs
-	_add_prism_roof(root, Vector3(0.60, 0.36, 1.30), Vector3(-0.42, 1.04, 0.06), roof_mat)
+	# Sawtooth roof bays with bright skylight strips
+	_add_prism_roof(root, Vector3(0.58, 0.36, 1.30), Vector3(-0.44, 1.04, 0.06), roof_mat)
+	_add_box(root, Vector3(0.06, 0.18, 1.18), Vector3(-0.22, 1.01, 0.06), skylight_mat)
 	if level >= 2:
-		_add_prism_roof(root, Vector3(0.60, 0.36, 1.30), Vector3(0.16, 1.04, 0.06), roof_dark_mat)
+		_add_prism_roof(root, Vector3(0.58, 0.36, 1.30), Vector3(0.16, 1.04, 0.06), roof_mat)
+		_add_box(root, Vector3(0.06, 0.18, 1.18), Vector3(0.38, 1.01, 0.06), skylight_mat)
 	else:
-		_add_cyl(root, 0.22, 0.22, 0.56, Vector3(0.32, 0.28, 0.26), silo_mat, 14)
+		_add_cyl(root, 0.20, 0.20, 0.56, Vector3(0.32, 0.28, 0.26), pipe_mat, 14)
+
+	# Recessed steel roll-up garage door
+	_add_box(root, Vector3(0.52, 0.48, 0.05), Vector3(0.28, 0.25, 0.74), door_mat)
+	_add_box(root, Vector3(0.58, 0.06, 0.08), Vector3(0.28, 0.51, 0.75), iron_mat)
+
+	# External bent steel pipes along side wall
+	_add_cyl(root, 0.045, 0.045, 0.52, Vector3(-0.84, 0.32, 0.32), pipe_mat, 8)
+	_add_cyl(root, 0.045, 0.045, 0.52, Vector3(-0.84, 0.32, 0.14), pipe_mat, 8)
+	_add_box(root, Vector3(0.10, 0.09, 0.36), Vector3(-0.80, 0.54, 0.23), pipe_mat)
 
 	# Glowing factory windows
-	for col in range(3):
-		_add_box(root, Vector3(0.22, 0.16, 0.03), Vector3(-0.48 + float(col) * 0.40, 0.46, 0.75), win_mat)
+	for col in range(2):
+		_add_box(root, Vector3(0.24, 0.18, 0.03), Vector3(-0.54 + float(col) * 0.36, 0.48, 0.75), win_mat)
 
-	# Tall smokestack (труба) + muted terracotta band + animated 3D smoke puffs
-	var stack_h: float = 1.48 if level >= 2 else 1.26
+	# Tapered brick smokestack + iron collar bands + animated smoke puffs
+	var stack_h: float = 1.54 if level >= 2 else 1.32
 	var stack_pos := Vector3(0.56, stack_h * 0.5, -0.44)
-	_add_cyl(root, 0.13, 0.18, stack_h, stack_pos, stack_mat, 12)
-	_add_cyl(root, 0.145, 0.145, 0.12, Vector3(stack_pos.x, stack_h - 0.16, stack_pos.z), band_mat, 12)
+	_add_box(root, Vector3(0.42, 0.26, 0.42), Vector3(stack_pos.x, 0.13, stack_pos.z), wall_mat)
+	_add_cyl(root, 0.11, 0.19, stack_h, stack_pos, stack_mat, 14)
+	_add_cyl(root, 0.135, 0.135, 0.07, Vector3(stack_pos.x, stack_h - 0.18, stack_pos.z), iron_mat, 14)
+	_add_cyl(root, 0.14, 0.12, 0.08, Vector3(stack_pos.x, stack_h, stack_pos.z), iron_mat, 14)
 
 	for i in range(3):
-		var puff := _add_sphere(root, 0.14, Vector3(stack_pos.x, stack_h + 0.12, stack_pos.z), _smoke_mat)
+		var puff := _add_sphere(root, 0.14, Vector3(stack_pos.x, stack_h + 0.14, stack_pos.z), _smoke_mat)
 		puff.set_meta("anim_kind", "smoke")
 		puff.set_meta("smoke_phase", float(i) / 3.0 + float(int(tile.x) + int(tile.y)) * 0.13)
 
@@ -1469,26 +1660,30 @@ func _build_park(root: Node3D, tile: Dictionary) -> void:
 	var lawn_mat := _get_textured_mat("park_lawn_pbr", Color("#547547"), "grass", 0.88, 0.0, 1.4, 0.30)
 	_add_box(root, Vector3(1.86, 0.03, 1.86), Vector3(0.0, 0.015, 0.0), lawn_mat)
 
-	# Sandstone cross footpaths
-	var path_mat := _get_mat("sand_path", Color("#d9cbae"), 0.85)
-	_add_box(root, Vector3(0.26, 0.04, 1.76), Vector3(0.0, 0.02, 0.0), path_mat)
-	_add_box(root, Vector3(1.76, 0.04, 0.26), Vector3(0.0, 0.02, 0.0), path_mat)
+	# Sandstone cross footpaths + octagonal fountain plaza (sprite sheet Row 3 col 3)
+	var stone_mat := _get_textured_mat("fountain_stone_pbr", Color("#cfc4ad"), "stone", 0.78, 0.0, 1.6, 0.38)
+	var path_mat := _get_textured_mat("sand_path_pbr", Color("#d4c5a6"), "stone", 0.85, 0.0, 1.5, 0.30)
+	_add_box(root, Vector3(0.28, 0.04, 1.76), Vector3(0.0, 0.02, 0.0), path_mat)
+	_add_box(root, Vector3(1.76, 0.04, 0.28), Vector3(0.0, 0.02, 0.0), path_mat)
+	_add_cyl(root, 0.62, 0.64, 0.045, Vector3(0.0, 0.022, 0.0), stone_mat, 8)
 
-	# Central fountain (фонтан) + lightweight water spray droplets
-	var basin_mat := _get_mat("fountain_stone", Color("#ddd5c2"), 0.72)
+	# Two-tiered carved stone fountain + water spray droplets
 	var fwater_mat := _get_mat("fountain_water", Color("#4a7d84"), 0.15)
 	var jet_mat := _get_mat("fountain_jet", Color("#b8ccd0"), 0.2)
-	_add_cyl(root, 0.40, 0.42, 0.14, Vector3(0.0, 0.07, 0.0), basin_mat, 16)
-	_add_cyl(root, 0.32, 0.32, 0.08, Vector3(0.0, 0.12, 0.0), fwater_mat, 16)
-	_add_cyl(root, 0.07, 0.10, 0.24, Vector3(0.0, 0.20, 0.0), basin_mat, 10)
-	var jet := _add_sphere(root, 0.09, Vector3(0.0, 0.36, 0.0), jet_mat, Vector3(0.85, 1.45, 0.85))
+	_add_cyl(root, 0.42, 0.44, 0.14, Vector3(0.0, 0.08, 0.0), stone_mat, 16)
+	_add_cyl(root, 0.34, 0.34, 0.08, Vector3(0.0, 0.13, 0.0), fwater_mat, 16)
+	_add_cyl(root, 0.08, 0.11, 0.24, Vector3(0.0, 0.24, 0.0), stone_mat, 10)
+	_add_cyl(root, 0.21, 0.15, 0.07, Vector3(0.0, 0.36, 0.0), stone_mat, 12)
+	_add_cyl(root, 0.17, 0.17, 0.03, Vector3(0.0, 0.39, 0.0), fwater_mat, 12)
+	_add_cyl(root, 0.045, 0.06, 0.14, Vector3(0.0, 0.46, 0.0), stone_mat, 8)
+	var jet := _add_sphere(root, 0.085, Vector3(0.0, 0.56, 0.0), jet_mat, Vector3(0.85, 1.45, 0.85))
 	jet.set_meta("anim_kind", "fountain")
 	jet.set_meta("jet_phase", float(int(tile.x) + int(tile.y)) * 0.6)
 
 	var spray := CPUParticles3D.new()
 	spray.amount = 10
 	spray.lifetime = 0.9
-	spray.position = Vector3(0.0, 0.38, 0.0)
+	spray.position = Vector3(0.0, 0.58, 0.0)
 	spray.direction = Vector3(0.0, 1.0, 0.0)
 	spray.spread = 38.0
 	spray.gravity = Vector3(0.0, -2.2, 0.0)
@@ -1503,30 +1698,37 @@ func _build_park(root: Node3D, tile: Dictionary) -> void:
 	spray.mesh = sm
 	root.add_child(spray)
 
+	# 4 corner raised stone flower planters around fountain
+	var bush_mat := _get_mat("fol_g_1", GREEN_FOLIAGE[1], 0.82)
+	for px in [-0.46, 0.46]:
+		for pz in [-0.46, 0.46]:
+			_add_box(root, Vector3(0.22, 0.10, 0.22), Vector3(px, 0.06, pz), stone_mat)
+			_add_sphere(root, 0.075, Vector3(px, 0.13, pz), bush_mat, Vector3(1.2, 0.75, 1.2))
+			var fmat := _get_mat("flower_%d" % (absi(int((px + pz) * 10.0)) % FLOWER_COLORS.size()), FLOWER_COLORS[absi(int((px - pz) * 10.0)) % FLOWER_COLORS.size()], 0.7)
+			_add_sphere(root, 0.036, Vector3(px + 0.03, 0.17, pz - 0.02), fmat)
+
 	# Wooden benches + warm park lantern
-	var bench_mat := _get_mat("park_bench", Color("#7a5a42"), 0.85)
-	_add_box(root, Vector3(0.26, 0.08, 0.10), Vector3(0.0, 0.06, -0.52), bench_mat)
-	_add_box(root, Vector3(0.26, 0.08, 0.10), Vector3(0.0, 0.06, 0.52), bench_mat)
+	var bench_mat := _get_textured_mat("park_bench_pbr", Color("#7a5a42"), "wood", 0.84, 0.0, 1.2, 0.32)
+	_add_box(root, Vector3(0.32, 0.07, 0.11), Vector3(0.0, 0.07, -0.58), bench_mat)
+	_add_box(root, Vector3(0.32, 0.08, 0.03), Vector3(0.0, 0.13, -0.62), bench_mat)
+	_add_box(root, Vector3(0.32, 0.07, 0.11), Vector3(0.0, 0.07, 0.58), bench_mat)
+	_add_box(root, Vector3(0.32, 0.08, 0.03), Vector3(0.0, 0.13, 0.62), bench_mat)
 	var pole_mat := _get_mat("lamp_pole", Color("#3a3d42"), 0.55, 0.45)
 	_add_cyl(root, 0.02, 0.028, 0.58, Vector3(0.38, 0.29, -0.32), pole_mat, 6)
 	_add_sphere(root, 0.05, Vector3(0.38, 0.60, -0.32), _lamp_bulb_mat)
 
-	# Four lush pink sakura trees in the corners
-	var corners := [
-		Vector3(-0.56, 0.0, -0.56),
-		Vector3(0.56, 0.0, -0.56),
-		Vector3(-0.56, 0.0, 0.56),
-		Vector3(0.56, 0.0, 0.56),
-	]
-	for i in range(corners.size()):
-		_build_tree(root, corners[i], 1.12, true, i)
+	# Two layered pines & two blossoming accent trees framing the plaza
+	_build_tree(root, Vector3(-0.62, 0.0, -0.62), 1.08, true, 0)
+	_build_pine_tree(root, Vector3(0.62, 0.0, -0.62), 1.05, 1)
+	_build_pine_tree(root, Vector3(-0.62, 0.0, 0.62), 1.02, 0)
+	_build_tree(root, Vector3(0.62, 0.0, 0.62), 1.08, true, 2)
 
 
 func _build_power(root: Node3D, tile: Dictionary) -> void:
-	# Concrete foundation pad
-	var pad_mat := _get_mat("turbine_pad", Color("#dde0dc"), 0.75)
-	var tower_mat := _get_mat("turbine_white", Color("#ececea"), 0.45)
-	var tip_mat := _get_mat("turbine_tip", Color("#7d94a6"), 0.45)
+	# Concrete/stone ring foundation pad with boulders (sprite sheet Row 2 col 4)
+	var pad_mat := _get_textured_mat("turbine_pad_pbr", Color("#cfc9bc"), "stone", 0.80, 0.0, 1.5, 0.35)
+	var tower_mat := _get_mat("turbine_white", Color("#ebe8e0"), 0.42)
+	var tip_mat := _get_mat("turbine_tip", Color("#6d8294"), 0.45)
 	var over := bool(tile.service_overloaded)
 	var beacon_key := "beacon_over" if over else "beacon_ok"
 	var beacon_mat: StandardMaterial3D
@@ -1541,62 +1743,85 @@ func _build_power(root: Node3D, tile: Dictionary) -> void:
 		beacon_mat.emission_energy_multiplier = 1.6
 		_mat_cache[beacon_key] = beacon_mat
 
-	_add_cyl(root, 0.44, 0.48, 0.08, Vector3(0.0, 0.04, 0.0), pad_mat, 16)
-	_add_cyl(root, 0.055, 0.11, 1.92, Vector3(0.0, 1.00, 0.0), tower_mat, 12)
-	_add_box(root, Vector3(0.20, 0.20, 0.38), Vector3(0.0, 1.98, 0.02), tower_mat)
-	_add_sphere(root, 0.055, Vector3(0.0, 2.11, -0.06), beacon_mat)
+	_add_cyl(root, 0.42, 0.48, 0.10, Vector3(0.0, 0.05, 0.0), pad_mat, 16)
+	_add_sphere(root, 0.11, Vector3(-0.56, 0.05, 0.42), pad_mat, Vector3(1.2, 0.7, 1.0))
+	_add_sphere(root, 0.08, Vector3(0.52, 0.04, -0.36), pad_mat, Vector3(1.1, 0.7, 1.2))
+	# Sleek conical tapered mast + cylindrical nacelle + nose cone spinner
+	_add_cyl(root, 0.048, 0.135, 1.98, Vector3(0.0, 1.04, 0.0), tower_mat, 14)
+	var nac := _add_cyl(root, 0.09, 0.11, 0.42, Vector3(0.0, 2.04, 0.02), tower_mat, 12)
+	nac.rotation.x = PI * 0.5
+	_add_sphere(root, 0.055, Vector3(0.0, 2.16, -0.06), beacon_mat)
 
-	# Rotating 3-blade rotor
+	# Rotating 3-blade rotor with tapered airfoil blades
 	var rotor := Node3D.new()
-	rotor.position = Vector3(0.0, 1.98, 0.23)
+	rotor.position = Vector3(0.0, 2.04, 0.25)
 	rotor.set_meta("anim_kind", "rotor")
 	rotor.set_meta("rotor_speed", 2.2 if bool(tile.connected) else 0.35)
 	rotor.set_meta("rotor_phase", float(int(tile.x) + int(tile.y)) * 0.7)
 	root.add_child(rotor)
 
-	_add_sphere(rotor, 0.08, Vector3.ZERO, tower_mat)
+	var spinner := _add_cyl(rotor, 0.015, 0.085, 0.18, Vector3(0.0, 0.0, 0.06), tower_mat, 12)
+	spinner.rotation.x = PI * 0.5
 	for i in range(3):
 		var blade_arm := Node3D.new()
 		blade_arm.rotation.z = float(i) * TAU / 3.0
 		rotor.add_child(blade_arm)
-		_add_box(blade_arm, Vector3(0.08, 0.72, 0.03), Vector3(0.0, 0.38, 0.0), tower_mat)
-		_add_box(blade_arm, Vector3(0.07, 0.16, 0.032), Vector3(0.0, 0.78, 0.0), tip_mat)
+		var b_root := _add_box(blade_arm, Vector3(0.10, 0.44, 0.028), Vector3(0.0, 0.24, 0.0), tower_mat)
+		b_root.rotation.y = deg_to_rad(14.0)
+		var b_mid := _add_box(blade_arm, Vector3(0.072, 0.34, 0.022), Vector3(0.0, 0.58, 0.0), tower_mat)
+		b_mid.rotation.y = deg_to_rad(10.0)
+		var b_tip := _add_box(blade_arm, Vector3(0.048, 0.18, 0.018), Vector3(0.0, 0.82, 0.0), tip_mat)
+		b_tip.rotation.y = deg_to_rad(7.0)
 
 
 func _build_clinic(root: Node3D, tile: Dictionary) -> void:
-	var pad_mat := _get_mat("clinic_pad", Color("#ddf3ff"), 0.8)
+	var pad_mat := _get_textured_mat("clinic_pad_pbr", Color("#cfd6d2"), "stone", 0.82, 0.0, 2.0, 0.30)
 	_add_box(root, Vector3(1.84, 0.03, 1.84), Vector3(0.0, 0.015, 0.0), pad_mat)
 
-	var white_mat := _get_mat("clinic_white", Color("#ececea"), 0.6)
+	var stone_mat := _get_textured_mat("clinic_stone_pbr", Color("#b2a898"), "stone", 0.84, 0.0, 1.6, 0.38)
+	var white_mat := _get_textured_mat("clinic_wall_pbr", Color("#e2d8c5"), "wall", 0.72, 0.0, 1.4, 0.24)
 	var trim_mat := _get_mat("clinic_trim", Color("#5d7d94"), 0.55)
 	var sky_mat := _get_mat("comm_sky", Color("#7d94a6"), 0.4)
-	var cross_mat := _get_mat("clinic_cross", Color("#b5654a"), 0.5)
+	var cross_mat := _get_mat("clinic_cross", Color("#b04f42"), 0.52)
 	var bush_mat := _get_mat("fol_g_1", GREEN_FOLIAGE[1], 0.82)
 	var win_mat := _win_lit_mat if bool(tile.connected) else _win_unlit_mat
 
-	# Main clinic building
-	_add_box(root, Vector3(1.48, 1.12, 1.36), Vector3(0.0, 0.56, 0.0), white_mat)
-	_add_box(root, Vector3(1.56, 0.14, 1.44), Vector3(0.0, 1.16, 0.0), trim_mat)
-	_add_box(root, Vector3(1.36, 0.05, 1.24), Vector3(0.0, 1.24, 0.0), white_mat)
+	# Stone base plinth + limestone main building + flat parapet roof (sprite sheet Row 2 col 3)
+	_add_box(root, Vector3(1.56, 0.14, 1.44), Vector3(0.0, 0.07, 0.0), stone_mat)
+	_add_box(root, Vector3(1.48, 1.02, 1.36), Vector3(0.0, 0.65, 0.0), white_mat)
+	_add_box(root, Vector3(1.58, 0.14, 1.46), Vector3(0.0, 1.20, 0.0), stone_mat)
+	_add_box(root, Vector3(1.36, 0.06, 1.24), Vector3(0.0, 1.25, 0.0), white_mat)
+	# HVAC unit on flat roof
+	_add_box(root, Vector3(0.32, 0.14, 0.26), Vector3(0.42, 1.34, -0.32), trim_mat)
 
-	# Glowing entrance + windows
-	_add_box(root, Vector3(0.30, 0.34, 0.04), Vector3(0.0, 0.22, 0.69), sky_mat)
-	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(-0.44, 0.44, 0.69), win_mat)
-	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(0.44, 0.44, 0.69), win_mat)
-	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(-0.44, 0.44, -0.69), win_mat)
-	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(0.44, 0.44, -0.69), win_mat)
+	# Columned entrance portico + stone steps
+	_add_box(root, Vector3(0.56, 0.06, 0.24), Vector3(0.0, 0.05, 0.78), stone_mat)
+	_add_box(root, Vector3(0.48, 0.05, 0.18), Vector3(0.0, 0.10, 0.76), stone_mat)
+	_add_cyl(root, 0.04, 0.045, 0.52, Vector3(-0.22, 0.36, 0.80), white_mat, 10)
+	_add_cyl(root, 0.04, 0.045, 0.52, Vector3(0.22, 0.36, 0.80), white_mat, 10)
+	_add_box(root, Vector3(0.62, 0.09, 0.28), Vector3(0.0, 0.65, 0.78), stone_mat)
+	# Front recessed doorway + facade red cross emblem
+	_add_box(root, Vector3(0.28, 0.38, 0.04), Vector3(0.0, 0.28, 0.69), sky_mat)
+	_add_box(root, Vector3(0.11, 0.30, 0.05), Vector3(0.0, 0.94, 0.70), cross_mat)
+	_add_box(root, Vector3(0.30, 0.11, 0.05), Vector3(0.0, 0.94, 0.70), cross_mat)
+
+	# Side & rear windows
+	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(-0.46, 0.50, 0.69), win_mat)
+	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(0.46, 0.50, 0.69), win_mat)
+	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(-0.44, 0.50, -0.69), win_mat)
+	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(0.44, 0.50, -0.69), win_mat)
 
 	# Corner bushes
 	_add_sphere(root, 0.13, Vector3(-0.74, 0.11, 0.68), bush_mat)
 	_add_sphere(root, 0.13, Vector3(0.74, 0.11, 0.68), bush_mat)
 
-	# Rooftop circular medallion + bold 3D red cross
-	var badge_ring := Color("#b5654a") if bool(tile.service_overloaded) else Color("#7d94a6")
+	# Rooftop circular medallion + bold 3D muted-red cross
+	var badge_ring := Color("#b04f42") if bool(tile.service_overloaded) else Color("#7d94a6")
 	var ring_mat := _get_mat("clinic_ring_%s" % ("red" if bool(tile.service_overloaded) else "blue"), badge_ring, 0.5)
-	_add_cyl(root, 0.44, 0.44, 0.04, Vector3(0.0, 1.28, 0.0), ring_mat, 20)
-	_add_cyl(root, 0.38, 0.38, 0.05, Vector3(0.0, 1.29, 0.0), white_mat, 20)
-	_add_box(root, Vector3(0.18, 0.06, 0.54), Vector3(0.0, 1.33, 0.0), cross_mat)
-	_add_box(root, Vector3(0.54, 0.06, 0.18), Vector3(0.0, 1.33, 0.0), cross_mat)
+	_add_cyl(root, 0.42, 0.42, 0.04, Vector3(-0.12, 1.30, 0.06), ring_mat, 20)
+	_add_cyl(root, 0.36, 0.36, 0.05, Vector3(-0.12, 1.31, 0.06), white_mat, 20)
+	_add_box(root, Vector3(0.16, 0.06, 0.50), Vector3(-0.12, 1.35, 0.06), cross_mat)
+	_add_box(root, Vector3(0.50, 0.06, 0.16), Vector3(-0.12, 1.35, 0.06), cross_mat)
 
 
 func _get_road_neighbors(city: Dictionary, x: int, y: int) -> Array:
