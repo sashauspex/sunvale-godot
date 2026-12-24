@@ -97,11 +97,21 @@ var _event_choices_box: VBoxContainer
 var _event_shown_id: String = ""
 var _vignette_rect: ColorRect
 var _modal_intro: Control
+var _insp_panel: PanelContainer
+var _goal_panel: PanelContainer
+var _top_scroll: ScrollContainer
+var _dock_scroll: ScrollContainer
+var _modal_cards: Array = []
+var _is_compact_layout: bool = false
 
 
 func _ready() -> void:
 	name = "HudLayer"
 	_build_ui()
+	var vp := get_viewport()
+	if vp != null:
+		vp.size_changed.connect(_apply_responsive_layout)
+	_apply_responsive_layout()
 
 
 func _panel_style(bg: Color = PANEL_BG, border: Color = PANEL_BORDER, radius: int = 8) -> StyleBoxFlat:
@@ -211,6 +221,7 @@ func _make_modal_backdrop(title_str: String, width_px: float = 460.0, show_close
 	card.custom_minimum_size = Vector2(width_px, 0.0)
 	card.add_theme_stylebox_override("panel", _panel_style(Color(0.12, 0.11, 0.12, 0.96), Color(0.88, 0.79, 0.64, 0.50), 10))
 	center.add_child(card)
+	_modal_cards.append({"card": card, "default_w": width_px})
 
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 10)
@@ -279,9 +290,16 @@ func _build_top_bar() -> void:
 	bar_panel.add_theme_stylebox_override("panel", _panel_style())
 	_root.add_child(bar_panel)
 
+	_top_scroll = ScrollContainer.new()
+	_top_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_top_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_top_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar_panel.add_child(_top_scroll)
+
 	var hbox := HBoxContainer.new()
+	hbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hbox.add_theme_constant_override("separation", 8)
-	bar_panel.add_child(hbox)
+	_top_scroll.add_child(hbox)
 
 	# Brand + calendar
 	var brand_v := VBoxContainer.new()
@@ -410,14 +428,14 @@ func _build_left_stack() -> void:
 	cam_row.add_child(b_zout)
 
 	# Goal / Mayor's mandate card
-	var goal_panel := PanelContainer.new()
-	goal_panel.custom_minimum_size = Vector2(256.0, 0.0)
-	goal_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	goal_panel.add_theme_stylebox_override("panel", _panel_style())
-	stack.add_child(goal_panel)
+	_goal_panel = PanelContainer.new()
+	_goal_panel.custom_minimum_size = Vector2(256.0, 0.0)
+	_goal_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_goal_panel.add_theme_stylebox_override("panel", _panel_style())
+	stack.add_child(_goal_panel)
 	var gv := VBoxContainer.new()
 	gv.add_theme_constant_override("separation", 4)
-	goal_panel.add_child(gv)
+	_goal_panel.add_child(gv)
 
 	var gh := HBoxContainer.new()
 	gv.add_child(gh)
@@ -444,19 +462,19 @@ func _build_left_stack() -> void:
 
 
 func _build_inspector() -> void:
-	var panel := PanelContainer.new()
-	panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	panel.offset_left = -266.0
-	panel.offset_right = -10.0
-	panel.offset_top = 74.0
-	panel.custom_minimum_size = Vector2(256.0, 0.0)
-	panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	panel.add_theme_stylebox_override("panel", _panel_style())
-	_root.add_child(panel)
+	_insp_panel = PanelContainer.new()
+	_insp_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_insp_panel.offset_left = -266.0
+	_insp_panel.offset_right = -10.0
+	_insp_panel.offset_top = 74.0
+	_insp_panel.custom_minimum_size = Vector2(256.0, 0.0)
+	_insp_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_insp_panel.add_theme_stylebox_override("panel", _panel_style())
+	_root.add_child(_insp_panel)
 
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 4)
-	panel.add_child(v)
+	_insp_panel.add_child(v)
 
 	var head := HBoxContainer.new()
 	v.add_child(head)
@@ -476,7 +494,7 @@ func _build_bottom_dock() -> void:
 	bottom_v.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	bottom_v.offset_left = 10.0
 	bottom_v.offset_right = -10.0
-	bottom_v.offset_top = -148.0
+	bottom_v.offset_top = -156.0
 	bottom_v.offset_bottom = -8.0
 	bottom_v.alignment = BoxContainer.ALIGNMENT_END
 	bottom_v.add_theme_constant_override("separation", 5)
@@ -497,9 +515,14 @@ func _build_bottom_dock() -> void:
 	dock_panel.add_theme_stylebox_override("panel", _panel_style())
 	dock_center.add_child(dock_panel)
 
+	_dock_scroll = ScrollContainer.new()
+	_dock_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_dock_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	dock_panel.add_child(_dock_scroll)
+
 	var dock_v := VBoxContainer.new()
 	dock_v.add_theme_constant_override("separation", 4)
-	dock_panel.add_child(dock_v)
+	_dock_scroll.add_child(dock_v)
 	var dock_h := HBoxContainer.new()
 	dock_h.alignment = BoxContainer.ALIGNMENT_CENTER
 	dock_h.add_theme_constant_override("separation", 4)
@@ -796,6 +819,8 @@ func _format_tile_name(tile: Dictionary) -> String:
 
 func _update_inspector(city: Dictionary, state: Dictionary) -> void:
 	var target_var: Variant = state.selected_tile if state.selected_tile != null else state.hover_tile
+	if _insp_panel != null:
+		_insp_panel.visible = (not _is_compact_layout) or (state.selected_tile != null)
 	if target_var == null or not (target_var is Vector2i):
 		_insp_title.text = "Выберите клетку"
 		_insp_coords.text = "—"
