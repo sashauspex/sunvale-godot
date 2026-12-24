@@ -279,6 +279,39 @@ func set_vignette_visible(is_on: bool) -> void:
 		_vignette_rect.visible = is_on
 
 
+func _apply_responsive_layout() -> void:
+	var vp := get_viewport()
+	if vp == null:
+		return
+	var sz: Vector2 = vp.get_visible_rect().size
+	_is_compact_layout = (sz.x < 860.0)
+	var btn_h: float = 38.0 if _is_compact_layout else 0.0
+
+	for b in _tool_buttons.values():
+		(b as Button).custom_minimum_size.y = btn_h
+	for ob in _overlay_buttons.values():
+		(ob as Button).custom_minimum_size.y = btn_h
+	for sb in _speed_buttons.values():
+		(sb as Button).custom_minimum_size.y = btn_h
+
+	if _dock_scroll != null:
+		_dock_scroll.custom_minimum_size = Vector2(minf(sz.x - 42.0, 1120.0), 82.0 if _is_compact_layout else 64.0)
+	if _goal_panel != null:
+		_goal_panel.custom_minimum_size = Vector2(190.0 if _is_compact_layout else 256.0, 0.0)
+	if _event_log_label != null:
+		_event_log_label.visible = not _is_compact_layout
+	if _tool_hint != null:
+		_tool_hint.visible = not _is_compact_layout
+	if _insp_panel != null:
+		_insp_panel.offset_left = -196.0 if _is_compact_layout else -266.0
+		_insp_panel.custom_minimum_size = Vector2(186.0 if _is_compact_layout else 256.0, 0.0)
+
+	for mc in _modal_cards:
+		var card: PanelContainer = mc.card
+		if is_instance_valid(card):
+			card.custom_minimum_size.x = minf(float(mc.default_w), maxf(240.0, sz.x - 24.0))
+
+
 func _build_top_bar() -> void:
 	var bar_panel := PanelContainer.new()
 	bar_panel.set_anchors_preset(Control.PRESET_TOP_WIDE)
