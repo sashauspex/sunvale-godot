@@ -30,6 +30,7 @@ var state := {
 }
 
 var _cursor_dirty: bool = true
+var _known_milestones: int = 0
 
 # HUD nodes
 var _hud_layer: CanvasLayer
@@ -42,6 +43,7 @@ var _tool_buttons: Dictionary = {}
 func _ready() -> void:
 	rng.randomize()
 	city = Sim.create_city(2026, Constants.GRID_WIDTH, Constants.GRID_HEIGHT, true)
+	_known_milestones = (city.get("completed_milestones", []) as Array).size()
 
 	renderer = CityRenderer3D.new()
 	renderer.name = "CityRenderer3D"
@@ -58,11 +60,13 @@ func _process(delta: float) -> void:
 	if not bool(state.paused):
 		time_sec += dt
 		var spd: int = int(state.sim_speed)
-		if spd > 0:
+		if spd > 0 and Sim.get_pending_event(city) == null:
 			sim_accumulator += dt * float(spd)
 			while sim_accumulator >= SIM_STEP_INTERVAL_SEC:
 				sim_accumulator -= SIM_STEP_INTERVAL_SEC
 				_advance_month()
+				if Sim.get_pending_event(city) != null:
+					break
 
 	if float(state.status_timer) > 0.0:
 		state.status_timer = maxf(0.0, float(state.status_timer) - dt)
@@ -82,7 +86,21 @@ func _process(delta: float) -> void:
 
 
 func _advance_month() -> void:
+	if Sim.get_pending_event(city) != null:
+		var ev_var: Variant = Sim.get_pending_event(city)
+		if ev_var != null:
+			_show_status("Событие: %s" % str((ev_var as Dictionary).title))
+		return
 	Sim.step_simulation(city)
+	var ms_arr: Array = city.get("completed_milestones", [])
+	if ms_arr.size() > _known_milestones:
+		_known_milestones = ms_arr.size()
+		var elog: Array = city.get("event_log", [])
+		if not elog.is_empty():
+			_show_status(str((elog[elog.size() - 1] as Dictionary).get("text", "")))
+	var pending_ev: Variant = Sim.get_pending_event(city)
+	if pending_ev != null:
+		_show_status("Событие: %s (выбор появится в HUD этапа 4)" % str((pending_ev as Dictionary).title))
 	renderer.sync_city_tiles(city)
 	_refresh_hud()
 
