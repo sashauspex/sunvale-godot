@@ -13,6 +13,7 @@ signal focus_city_requested
 signal fit_map_requested
 signal zoom_requested(factor: float)
 signal event_choice_selected(choice_index: int)
+signal quality_changed(level: int)
 
 const Constants = preload("res://src/constants.gd")
 const CityState = preload("res://src/city_state.gd")
@@ -87,6 +88,7 @@ var _event_heading: Label
 var _event_text: Label
 var _event_choices_box: VBoxContainer
 var _event_shown_id: String = ""
+var _vignette_rect: ColorRect
 
 
 func _ready() -> void:
@@ -221,6 +223,26 @@ func _make_modal_backdrop(title_str: String, width_px: float = 460.0, show_close
 
 
 func _build_ui() -> void:
+	_vignette_rect = ColorRect.new()
+	_vignette_rect.name = "SunsetVignette"
+	_vignette_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_vignette_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var v_shader := Shader.new()
+	v_shader.code = """
+shader_type canvas_item;
+
+void fragment() {
+	vec2 d = (UV - vec2(0.5)) * vec2(1.15, 1.05);
+	float dist = clamp(length(d) * 1.45, 0.0, 1.0);
+	float vig = smoothstep(0.45, 1.0, dist);
+	COLOR = vec4(0.11, 0.08, 0.08, vig * 0.30);
+}
+"""
+	var v_mat := ShaderMaterial.new()
+	v_mat.shader = v_shader
+	_vignette_rect.material = v_mat
+	add_child(_vignette_rect)
+
 	_root = Control.new()
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -231,6 +253,11 @@ func _build_ui() -> void:
 	_build_inspector()
 	_build_bottom_dock()
 	_build_modals()
+
+
+func set_vignette_visible(is_on: bool) -> void:
+	if _vignette_rect != null:
+		_vignette_rect.visible = is_on
 
 
 func _build_top_bar() -> void:
@@ -554,6 +581,28 @@ func _build_modals() -> void:
 		new_random_requested.emit()
 	)
 	sg.add_child(b_rand)
+
+	var q_sep := HSeparator.new()
+	sb.add_child(q_sep)
+	sb.add_child(_label("Качество графики", 12, TEXT_ACCENT))
+	var q_row := HBoxContainer.new()
+	q_row.add_theme_constant_override("separation", 6)
+	sb.add_child(q_row)
+	var q_defs := [{"lvl": 0, "t": "Низкое"}, {"lvl": 1, "t": "Среднее"}, {"lvl": 2, "t": "Высокое"}]
+	var q_btns: Array = []
+	for qd in q_defs:
+		var qlvl: int = int(qd.lvl)
+		var qb := _btn(str(qd.t), 11, true)
+		qb.button_pressed = (qlvl == 2)
+		qb.pressed.connect(func() -> void:
+			for other in q_btns:
+				(other as Button).button_pressed = false
+			qb.button_pressed = true
+			quality_changed.emit(qlvl)
+		)
+		q_row.add_child(qb)
+		q_btns.append(qb)
+
 	_save_status_label = _label("", 11, TEXT_POS)
 	sb.add_child(_save_status_label)
 
