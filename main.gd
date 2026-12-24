@@ -2,17 +2,22 @@ extends Node3D
 
 const Constants = preload("res://src/constants.gd")
 const CityState = preload("res://src/city_state.gd")
+const Sim = preload("res://src/sim.gd")
 const CityRenderer3D = preload("res://src/city_renderer_3d.gd")
+
+const SIM_STEP_INTERVAL_SEC: float = 3.6
 
 var city: Dictionary
 var renderer: CityRenderer3D
 var time_sec: float = 0.0
+var sim_accumulator: float = 0.0
 var rng := RandomNumberGenerator.new()
 
 var state := {
 	"tool": Constants.TOOLS.INSPECT,
 	"overlay": Constants.OVERLAYS.NONE,
 	"paused": false,
+	"sim_speed": 1,
 	"hover_tile": null,
 	"selected_tile": null,
 	"preview_tiles": [],
@@ -36,7 +41,7 @@ var _tool_buttons: Dictionary = {}
 
 func _ready() -> void:
 	rng.randomize()
-	city = CityState.create_city(2026, Constants.GRID_WIDTH, Constants.GRID_HEIGHT, true)
+	city = Sim.create_city(2026, Constants.GRID_WIDTH, Constants.GRID_HEIGHT, true)
 
 	renderer = CityRenderer3D.new()
 	renderer.name = "CityRenderer3D"
@@ -52,6 +57,12 @@ func _process(delta: float) -> void:
 	var dt := minf(0.05, delta)
 	if not bool(state.paused):
 		time_sec += dt
+		var spd: int = int(state.sim_speed)
+		if spd > 0:
+			sim_accumulator += dt * float(spd)
+			while sim_accumulator >= SIM_STEP_INTERVAL_SEC:
+				sim_accumulator -= SIM_STEP_INTERVAL_SEC
+				_advance_month()
 
 	if float(state.status_timer) > 0.0:
 		state.status_timer = maxf(0.0, float(state.status_timer) - dt)
@@ -68,6 +79,12 @@ func _process(delta: float) -> void:
 		_cursor_dirty = false
 		renderer.update_cursor_and_previews(city, state)
 		_refresh_hud()
+
+
+func _advance_month() -> void:
+	Sim.step_simulation(city)
+	renderer.sync_city_tiles(city)
+	_refresh_hud()
 
 
 func _process_camera_keys(dt: float) -> void:
@@ -146,6 +163,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif kc == KEY_SPACE:
 			state.paused = not bool(state.paused)
 			_show_status("Пауза" if bool(state.paused) else "Симуляция активна")
+		elif kc == KEY_M:
+			_advance_month()
+			_show_status("Месяц: %s" % Sim.format_calendar(int(city.tick)))
 		elif kc == KEY_U:
 			_cycle_hovered_zone_level()
 		elif kc == KEY_N:
@@ -208,7 +228,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _generate_new_map() -> void:
 	var new_seed := rng.randi_range(1000, 999999)
-	city = CityState.create_city(new_seed, Constants.GRID_WIDTH, Constants.GRID_HEIGHT, true)
+	city = Sim.create_city(new_seed, Constants.GRID_WIDTH, Constants.GRID_HEIGHT, true)
+	sim_accumulator = 0.0
 	state.selected_tile = null
 	state.preview_tiles = []
 	renderer.rebuild_city(city)
@@ -230,7 +251,7 @@ func _cycle_hovered_zone_level() -> void:
 		or tile.type == Constants.TILE_TYPE.INDUSTRIAL
 	):
 		tile.level = (int(tile.level) + 1) % 4
-		CityState.recompute_basic_fields(city)
+		Sim.recompute_simulation_fields(city)
 		renderer.sync_city_tiles(city)
 		_show_status("Уровень зоны (%d, %d): ур. %d" % [tile.x, tile.y, tile.level])
 
@@ -297,7 +318,7 @@ func _commit_tiles(coords: Array) -> void:
 	var last_fail := ""
 	var tool_id := str(state.tool)
 	for pt in coords:
-		var res := CityState.apply_tool(city, pt.x, pt.y, tool_id)
+		var res := Sim.apply_tool(city, pt.x, pt.y, tool_id)
 		if bool(res.ok) and str(res.get("action", "")) != "inspect":
 			built_count += 1
 		elif not bool(res.ok):
@@ -484,11 +505,19 @@ func _refresh_hud() -> void:
 		if t != null:
 			tile_info = " · [%d,%d] %s" % [t.x, t.y, _format_tile_name(t)]
 
-	_top_label.text = "Sunvale 3D · Карта %d×%d · Население: %d · Казна: $%d%s" % [
-		int(city.width),
-		int(city.height),
+	var net_val: int = int(city.budget.net_income)
+	var net_sign: String = "+" if net_val >= 0 else ""
+	_top_label.text = "%s · Нас.: %d (%d раб.) · Казна: $%d (%s$%d) · Сч.: %d%% · ⚡%d%% ✚%d%% · Тр.: %d%%%s" % [
+		Sim.format_calendar(int(city.tick)),
 		int(city.metrics.population),
+		int(city.metrics.total_jobs),
 		int(city.funds),
+		net_sign,
+		net_val,
+		int(city.metrics.happiness),
+		int(city.metrics.power_coverage),
+		int(city.metrics.clinic_coverage),
+		int(city.metrics.traffic_load),
 		tile_info,
 	]
 
