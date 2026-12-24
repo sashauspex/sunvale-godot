@@ -148,6 +148,7 @@ func _process(delta: float) -> void:
 	_process_camera_keys(dt)
 
 	renderer.sync_cars(city, dt, bool(state.paused))
+	renderer.sync_transit_vehicles(city, dt, bool(state.paused))
 	renderer.sync_people(city, dt, bool(state.paused), time_sec)
 	renderer.update_animations(dt, bool(state.paused), time_sec)
 
@@ -357,6 +358,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif kc == KEY_V:
 			var next_v: String = Constants.OVERLAYS.NONE if str(state.overlay) == Constants.OVERLAYS.SERVICES else Constants.OVERLAYS.SERVICES
 			_set_overlay(next_v)
+		elif kc == KEY_B:
+			var next_b: String = Constants.OVERLAYS.NONE if str(state.overlay) == Constants.OVERLAYS.TRANSIT else Constants.OVERLAYS.TRANSIT
+			_set_overlay(next_b)
 		elif kc == KEY_F:
 			renderer.focus_starter_city(city)
 		elif kc == KEY_G:
@@ -488,13 +492,15 @@ func _get_rect_tiles(start: Vector2i, end: Vector2i) -> Array:
 
 func _compute_drag_tiles(start: Vector2i, end: Vector2i) -> Array:
 	var tool_id := str(state.tool)
-	if tool_id == Constants.TOOLS.ROAD:
+	if tool_id == Constants.TOOLS.ROAD or tool_id == "avenue" or tool_id == "highway":
 		var line := _get_line_tiles(start, end)
 		var filtered: Array = []
 		for p in line:
 			if CityState.in_bounds(city, p.x, p.y):
 				filtered.append(p)
 		return filtered
+	if tool_id == "bus_stop" or tool_id == "tram_stop":
+		return [end] if CityState.in_bounds(city, end.x, end.y) else []
 	if tool_id == Constants.TOOLS.INSPECT:
 		return []
 	return _get_rect_tiles(start, end)

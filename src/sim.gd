@@ -3,6 +3,7 @@ extends RefCounted
 const Constants = preload("res://src/constants.gd")
 const CityState = preload("res://src/city_state.gd")
 const Story = preload("res://src/story.gd")
+const Transit = preload("res://src/transit.gd")
 
 const DIRS := CityState.DIRS
 const MONTH_NAMES := ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"]
@@ -106,7 +107,17 @@ static func create_story_city(
 
 
 static func apply_tool(city: Dictionary, x: int, y: int, tool: String) -> Dictionary:
-	var res: Dictionary = CityState.apply_tool(city, x, y, tool)
+	var res: Dictionary
+	if tool == "avenue":
+		res = Transit.place_or_upgrade_road(city, x, y, 1)
+	elif tool == "highway":
+		res = Transit.place_or_upgrade_road(city, x, y, 2)
+	elif tool == "bus_stop":
+		res = Transit.place_transit_stop(city, x, y, "bus")
+	elif tool == "tram_stop":
+		res = Transit.place_transit_stop(city, x, y, "tram")
+	else:
+		res = CityState.apply_tool(city, x, y, tool)
 	if bool(res.get("ok", false)) and str(res.get("action", "")) != "inspect":
 		recompute_simulation_fields(city)
 	return res
@@ -211,7 +222,7 @@ static func _get_max_adj_congestion(city: Dictionary, x: int, y: int) -> float:
 	for d in DIRS:
 		var nb: Variant = CityState.get_tile(city, x + d.x, y + d.y)
 		if CityState.is_road_like(nb):
-			max_cong = maxf(max_cong, float(nb.traffic) / float(Constants.ROAD_CAPACITY))
+			max_cong = maxf(max_cong, float(nb.traffic) / float(Transit.get_road_capacity(nb)))
 	return max_cong
 
 
@@ -493,6 +504,9 @@ static func recompute_simulation_fields(city: Dictionary) -> void:
 			if CityState.is_road_like(nb) and bool(nb.connected):
 				nb.traffic = int(nb.traffic) + maxi(1, _js_round(float(int(com.jobs)) * 0.25))
 
+	# Pass 3b: Public transit stops & routes (traffic/pollution reduction, happiness, fares)
+	var transit_stats: Dictionary = Transit.recompute_transit(city)
+
 	# Pass 4: Happiness & aggregates
 	var population: int = 0
 	var commercial_jobs: int = 0
@@ -520,10 +534,11 @@ static func recompute_simulation_fields(city: Dictionary) -> void:
 		var traffic_penalty: float = -minf(25.0, maxf(0.0, (max_adj_cong - 0.55) * 32.0))
 		var pollution_penalty: float = -minf(34.0, float(res.pollution) * 1.45)
 		var park_effect: float = minf(22.0, float(res.park_bonus) * 1.3)
+		var transit_effect: float = float(res.get("transit_bonus", 0.0))
 
 		var raw_happy: float = (
 			64.0 + tax_effect + road_penalty + job_effect + power_effect + clinic_effect
-			+ modifier_happiness + debt_penalty + traffic_penalty + pollution_penalty + park_effect
+			+ modifier_happiness + debt_penalty + traffic_penalty + pollution_penalty + park_effect + transit_effect
 		)
 		res.happiness = clampi(_js_round(raw_happy), 5, 100)
 		weighted_happiness_sum += float(int(res.happiness) * rpop)
@@ -538,6 +553,7 @@ static func recompute_simulation_fields(city: Dictionary) -> void:
 			66.0 + tax_effect
 			+ (5.0 if bool(com.connected) else -25.0)
 			+ (0.0 if bool(com.powered) else -10.0)
+			+ float(com.get("transit_bonus", 0.0)) * 0.5
 			- minf(20.0, maxf(0.0, (max_adj_cong_c - 0.7) * 28.0))
 		)
 		com.happiness = clampi(_js_round(raw_c), 10, 100)
@@ -557,11 +573,13 @@ static func recompute_simulation_fields(city: Dictionary) -> void:
 	var total_traffic_ratio: float = 0.0
 	var congested_roads: int = 0
 	var total_roads: int = road_count + bridge_count
+	var tiered_road_upkeep: int = 0
 	for y in range(h):
 		for x in range(w):
 			var t: Dictionary = grid[y][x]
 			if CityState.is_road_like(t):
-				var ratio: float = float(t.traffic) / float(Constants.ROAD_CAPACITY)
+				tiered_road_upkeep += Transit.get_road_upkeep(t)
+				var ratio: float = float(t.traffic) / float(Transit.get_road_capacity(t))
 				total_traffic_ratio += ratio
 				if ratio >= 0.85:
 					congested_roads += 1
@@ -628,13 +646,14 @@ static func recompute_simulation_fields(city: Dictionary) -> void:
 	var residential_tax: int = _js_round(float(population) * 1.6 * tax_factor * power_tax_factor)
 	var commercial_tax: int = _js_round(float(commercial_jobs) * 2.2 * tax_factor * power_tax_factor)
 	var industrial_tax: int = _js_round(float(industrial_jobs) * 2.4 * tax_factor * power_tax_factor)
-	var total_revenue: int = residential_tax + commercial_tax + industrial_tax
+	var transit_rev: int = int(transit_stats.revenue)
+	var transit_upk: int = int(transit_stats.upkeep)
+	var total_revenue: int = residential_tax + commercial_tax + industrial_tax + transit_rev
 
-	var road_meta: Dictionary = Constants.TOOL_META[Constants.TOOLS.ROAD]
 	var park_meta: Dictionary = Constants.TOOL_META[Constants.TOOLS.PARK]
-	var road_upkeep: int = road_count * int(road_meta.upkeep) + bridge_count * int(road_meta.bridge_upkeep)
+	var road_upkeep: int = tiered_road_upkeep
 	var park_upkeep: int = park_count * int(park_meta.upkeep)
-	var service_upkeep: int = power_plants.size() * int(power_meta.upkeep) + clinics.size() * int(clinic_meta.upkeep)
+	var service_upkeep: int = power_plants.size() * int(power_meta.upkeep) + clinics.size() * int(clinic_meta.upkeep) + transit_upk
 	var debt_interest: int = int(ceil(absf(float(int(city.funds))) * 0.02)) if int(city.funds) < 0 else 0
 	var total_upkeep: int = road_upkeep + park_upkeep + service_upkeep + debt_interest
 	var net_income: int = total_revenue - total_upkeep
@@ -664,16 +683,22 @@ static func recompute_simulation_fields(city: Dictionary) -> void:
 		"power_overloaded_zones": power_overloaded_zones,
 		"clinic_overloaded_zones": clinic_overloaded_zones,
 		"unemployment": unemployment,
+		"bus_stops": int(transit_stats.bus_stops),
+		"tram_stops": int(transit_stats.tram_stops),
+		"transit_routes": int(transit_stats.routes),
+		"transit_riders": int(transit_stats.riders),
 	}
 
 	city.budget = {
 		"residential_tax": residential_tax,
 		"commercial_tax": commercial_tax,
 		"industrial_tax": industrial_tax,
+		"transit_revenue": transit_rev,
 		"total_revenue": total_revenue,
 		"road_upkeep": road_upkeep,
 		"park_upkeep": park_upkeep,
 		"service_upkeep": service_upkeep,
+		"transit_upkeep": transit_upk,
 		"debt_interest": debt_interest,
 		"total_upkeep": total_upkeep,
 		"net_income": net_income,
@@ -896,6 +921,8 @@ static func serialize_city(city: Dictionary) -> String:
 				"level": int(t.level),
 				"growth": int(t.growth),
 				"outside_connection": bool(t.get("outside_connection", false)),
+				"road_tier": int(t.get("road_tier", 0)),
+				"transit_stop": str(t.get("transit_stop", "")),
 			})
 		compact_grid.append(row)
 
@@ -998,6 +1025,8 @@ static func deserialize_city(json_str: String) -> Dictionary:
 			dst.level = clampi(int(src.get("level", 0)), 0, 3)
 			dst.growth = clampi(int(src.get("growth", 0)), 0, 100)
 			dst.outside_connection = bool(src.get("outside_connection", false))
+			dst["road_tier"] = clampi(int(src.get("road_tier", 0)), 0, 2)
+			dst["transit_stop"] = str(src.get("transit_stop", ""))
 			if bool(dst.outside_connection) and city.outside_connection == null:
 				city.outside_connection = {"x": x, "y": y, "dir": "west"}
 			CityState.update_tile_capacity(dst)
