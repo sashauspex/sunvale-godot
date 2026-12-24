@@ -7,56 +7,56 @@ const CityState = preload("res://src/city_state.gd")
 const TILE_SIZE: float = 2.0
 
 const GRASS_SHADES := [
-	Color("#56c750"),
-	Color("#4ebe4b"),
-	Color("#62cf55"),
-	Color("#47b547"),
-	Color("#6bd459"),
-	Color("#52c24d"),
+	Color("#5c7f4c"),
+	Color("#547547"),
+	Color("#678a54"),
+	Color("#4e6f43"),
+	Color("#6f915c"),
+	Color("#597d4b"),
 ]
 
 const ROOF_COLORS := [
-	Color("#ef4444"), # red
-	Color("#3b82f6"), # blue
-	Color("#8b5cf6"), # purple
-	Color("#14b8a6"), # turquoise
+	Color("#b5654a"), # red
+	Color("#5d6d7e"), # blue
+	Color("#7a5c4f"), # purple
+	Color("#6b7f6e"), # turquoise
 ]
 
 const AWNING_COLORS := [
-	Color("#0ea5e9"),
-	Color("#14b8a6"),
-	Color("#f43f5e"),
-	Color("#6366f1"),
+	Color("#7d94a6"),
+	Color("#6b7f6e"),
+	Color("#b0766a"),
+	Color("#8a7f6a"),
 ]
 
 const CAR_PALETTE := [
-	Color("#fff7ed"),
-	Color("#ef4444"),
-	Color("#facc15"),
-	Color("#38bdf8"),
-	Color("#f97316"),
-	Color("#a855f7"),
-	Color("#2dd4bf"),
+	Color("#e8e6e1"),
+	Color("#b5654a"),
+	Color("#c9a86a"),
+	Color("#7d94a6"),
+	Color("#b0764a"),
+	Color("#6e6259"),
+	Color("#7a8b7f"),
 ]
 
 const FLOWER_COLORS := [
-	Color("#fef08a"),
-	Color("#fda4af"),
-	Color("#fffbeb"),
-	Color("#f9a8d4"),
+	Color("#e6d9a8"),
+	Color("#d9b8b0"),
+	Color("#efe9dc"),
+	Color("#d9a7b4"),
 ]
 
 const GREEN_FOLIAGE := [
-	Color("#16a34a"),
-	Color("#22c55e"),
-	Color("#34c759"),
+	Color("#4a7a45"),
+	Color("#578a4e"),
+	Color("#67975a"),
 ]
 
 const PINK_FOLIAGE := [
-	Color("#db2777"),
-	Color("#ec4899"),
-	Color("#f472b6"),
-	Color("#fbcfe8"),
+	Color("#c99aa6"),
+	Color("#d4aab4"),
+	Color("#ddbcc2"),
+	Color("#ecd9dc"),
 ]
 
 var world_env: WorldEnvironment
@@ -147,10 +147,10 @@ func _get_mat(key: String, color: Color, roughness: float = 0.78, metallic: floa
 
 func _init_shared_materials() -> void:
 	_win_lit_mat = StandardMaterial3D.new()
-	_win_lit_mat.albedo_color = Color("#fde047")
+	_win_lit_mat.albedo_color = Color("#f2d492")
 	_win_lit_mat.roughness = 0.25
 	_win_lit_mat.emission_enabled = true
-	_win_lit_mat.emission = Color("#fbbf24")
+	_win_lit_mat.emission = Color("#e0aa5e")
 	_win_lit_mat.emission_energy_multiplier = 1.65
 
 	_win_unlit_mat = StandardMaterial3D.new()
@@ -158,9 +158,9 @@ func _init_shared_materials() -> void:
 	_win_unlit_mat.roughness = 0.55
 
 	_headlight_mat = StandardMaterial3D.new()
-	_headlight_mat.albedo_color = Color("#fef9c3")
+	_headlight_mat.albedo_color = Color("#f2e4bc")
 	_headlight_mat.emission_enabled = true
-	_headlight_mat.emission = Color("#fde68a")
+	_headlight_mat.emission = Color("#e8d9ae")
 	_headlight_mat.emission_energy_multiplier = 1.8
 
 	_smoke_mat = StandardMaterial3D.new()
@@ -203,11 +203,11 @@ void fragment() {
 	float w1 = sin(v_world_pos.x * 3.0 + v_world_pos.z * 1.3 + TIME * 1.8);
 	float w2 = cos(v_world_pos.z * 2.4 - v_world_pos.x * 1.6 + TIME * 1.3);
 	float wave = 0.5 + 0.5 * (w1 * 0.6 + w2 * 0.4);
-	vec3 deep_col = vec3(0.06, 0.72, 0.78);
-	vec3 bright_col = vec3(0.18, 0.90, 0.89);
+	vec3 deep_col = vec3(0.13, 0.38, 0.44);
+	vec3 bright_col = vec3(0.30, 0.55, 0.57);
 	vec3 col = mix(deep_col, bright_col, wave);
 	float glint = smoothstep(0.88, 0.99, wave);
-	col = mix(col, vec3(1.0, 0.92, 0.72), glint * 0.55);
+	col = mix(col, vec3(0.95, 0.85, 0.66), glint * 0.40);
 	ALBEDO = col;
 	ROUGHNESS = 0.14;
 	SPECULAR = 0.75;
@@ -219,11 +219,11 @@ void fragment() {
 
 func _setup_environment_and_lights() -> void:
 	var proc_sky := ProceduralSkyMaterial.new()
-	proc_sky.sky_top_color = Color("#5b3a8e")
-	proc_sky.sky_horizon_color = Color("#ff9e4f")
+	proc_sky.sky_top_color = Color("#6d7fa3")
+	proc_sky.sky_horizon_color = Color("#e8b98a")
 	proc_sky.sky_curve = 0.20
-	proc_sky.ground_bottom_color = Color("#4a2545")
-	proc_sky.ground_horizon_color = Color("#ff8f6b")
+	proc_sky.ground_bottom_color = Color("#4c4a52")
+	proc_sky.ground_horizon_color = Color("#d9a583")
 	proc_sky.ground_curve = 0.16
 	proc_sky.sun_angle_max = 32.0
 	proc_sky.sun_curve = 0.12
@@ -235,20 +235,20 @@ func _setup_environment_and_lights() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_color = Color("#ffd9b8")
+	env.ambient_light_color = Color("#e8dcc8")
 	env.ambient_light_sky_contribution = 0.65
-	env.ambient_light_energy = 0.68
+	env.ambient_light_energy = 0.52
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.glow_enabled = true
-	env.glow_intensity = 0.55
+	env.glow_intensity = 0.35
 	env.glow_strength = 0.85
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.10
-	env.tonemap_exposure = 0.94
-	env.adjustment_contrast = 1.05
+	env.adjustment_saturation = 0.90
+	env.tonemap_exposure = 0.88
+	env.adjustment_contrast = 1.02
 	env.fog_enabled = true
-	env.fog_light_color = Color("#f8a878")
-	env.fog_density = 0.0016
+	env.fog_light_color = Color("#d9c2a8")
+	env.fog_density = 0.0028
 	env.fog_sky_affect = 0.20
 
 	world_env = WorldEnvironment.new()
@@ -259,9 +259,9 @@ func _setup_environment_and_lights() -> void:
 	# Warm golden sunset sun shining from upper-left (-X, +Y, -Z) toward (+X, -Y, +Z)
 	sun_light = DirectionalLight3D.new()
 	sun_light.name = "SunsetSun"
-	sun_light.light_color = Color("#ffb066")
-	sun_light.light_energy = 1.62
-	sun_light.shadow_opacity = 0.72
+	sun_light.light_color = Color("#f2c894")
+	sun_light.light_energy = 1.45
+	sun_light.shadow_opacity = 0.66
 	sun_light.shadow_blur = 1.4
 	sun_light.light_angular_distance = 1.2
 	sun_light.shadow_enabled = true
@@ -275,8 +275,8 @@ func _setup_environment_and_lights() -> void:
 	# Soft lavender-rose twilight fill light from opposite side
 	fill_light = DirectionalLight3D.new()
 	fill_light.name = "TwilightFill"
-	fill_light.light_color = Color("#c4a7ff")
-	fill_light.light_energy = 0.36
+	fill_light.light_color = Color("#a8b4c8")
+	fill_light.light_energy = 0.28
 	fill_light.shadow_enabled = false
 	fill_light.transform.basis = Basis.looking_at(Vector3(-0.6, -0.7, -0.4).normalized(), Vector3.UP)
 	add_child(fill_light)
@@ -430,7 +430,7 @@ func _build_diorama_base(city: Dictionary) -> void:
 	var plinth_mesh := BoxMesh.new()
 	plinth_mesh.size = Vector3(world_w + 0.8, 1.8, world_h + 0.8)
 	plinth.mesh = plinth_mesh
-	plinth.material_override = _get_mat("plinth_earth", Color("#7c4d3e"), 0.88)
+	plinth.material_override = _get_mat("plinth_earth", Color("#6e5648"), 0.88)
 	plinth.position = Vector3(world_w * 0.5, -1.10, world_h * 0.5)
 	diorama_root.add_child(plinth)
 
@@ -439,7 +439,7 @@ func _build_diorama_base(city: Dictionary) -> void:
 	var collar_mesh := BoxMesh.new()
 	collar_mesh.size = Vector3(world_w + 1.0, 0.16, world_h + 1.0)
 	collar.mesh = collar_mesh
-	collar.material_override = _get_mat("plinth_collar", Color("#d8b994"), 0.78)
+	collar.material_override = _get_mat("plinth_collar", Color("#c2b096"), 0.78)
 	collar.position = Vector3(world_w * 0.5, -0.26, world_h * 0.5)
 	diorama_root.add_child(collar)
 
@@ -448,7 +448,7 @@ func _build_diorama_base(city: Dictionary) -> void:
 	var sea_mesh := PlaneMesh.new()
 	sea_mesh.size = Vector2(360.0, 360.0)
 	sea_plane.mesh = sea_mesh
-	sea_plane.material_override = _get_mat("horizon_mist", Color("#a26776"), 0.95)
+	sea_plane.material_override = _get_mat("horizon_mist", Color("#8a8d94"), 0.95)
 	sea_plane.position = Vector3(world_w * 0.5, -2.02, world_h * 0.5)
 	diorama_root.add_child(sea_plane)
 
@@ -632,7 +632,7 @@ func _build_tile_node(city: Dictionary, x: int, y: int) -> Node3D:
 		or tile.type == Constants.TILE_TYPE.COMMERCIAL
 		or tile.type == Constants.TILE_TYPE.INDUSTRIAL
 	) and int(tile.level) >= 1 and not bool(tile.powered):
-		var alert_mat := _get_mat("alert_unpowered", Color("#facc15"), 0.3)
+		var alert_mat := _get_mat("alert_unpowered", Color("#c9a86a"), 0.3)
 		var alert := _add_box(root, Vector3(0.16, 0.16, 0.16), Vector3(0.0, 1.55, 0.0), alert_mat, deg_to_rad(45.0))
 		alert.rotation.x = deg_to_rad(35.0)
 		alert.set_meta("anim_kind", "alert")
@@ -647,7 +647,7 @@ func _build_grass_tile(city: Dictionary, root: Node3D, tile: Dictionary, x: int,
 	_add_box(root, Vector3(TILE_SIZE, 0.20, TILE_SIZE), Vector3(0.0, -0.10, 0.0), grass_mat)
 
 	# Sandy bank trim along edges bordering water
-	var sand_mat := _get_mat("sand_bank", Color("#ebd2a0"), 0.85)
+	var sand_mat := _get_mat("sand_bank", Color("#d6c49c"), 0.85)
 	var edge_offsets := [
 		Vector3(0.0, 0.012, -TILE_SIZE * 0.5 + 0.12), # N
 		Vector3(TILE_SIZE * 0.5 - 0.12, 0.012, 0.0),  # E
@@ -682,7 +682,7 @@ func _build_grass_tile(city: Dictionary, root: Node3D, tile: Dictionary, x: int,
 
 func _build_water_tile(city: Dictionary, root: Node3D, x: int, y: int) -> void:
 	# Riverbed
-	var bed_mat := _get_mat("riverbed", Color("#127b88"), 0.92)
+	var bed_mat := _get_mat("riverbed", Color("#2e5f63"), 0.92)
 	_add_box(root, Vector3(TILE_SIZE, 0.14, TILE_SIZE), Vector3(0.0, -0.42, 0.0), bed_mat)
 
 	# Animated turquoise water surface
@@ -695,7 +695,7 @@ func _build_water_tile(city: Dictionary, root: Node3D, x: int, y: int) -> void:
 	root.add_child(water)
 
 	# Wet sand shelves along land borders
-	var wet_sand_mat := _get_mat("wet_sand", Color("#dfc18a"), 0.78)
+	var wet_sand_mat := _get_mat("wet_sand", Color("#c9b184"), 0.78)
 	var bank_offsets := [
 		Vector3(0.0, -0.09, -TILE_SIZE * 0.5 + 0.11),
 		Vector3(TILE_SIZE * 0.5 - 0.11, -0.09, 0.0),
@@ -716,7 +716,7 @@ func _build_water_tile(city: Dictionary, root: Node3D, x: int, y: int) -> void:
 
 
 func _build_tree(root: Node3D, pos: Vector3, scale_f: float, pink: bool, shade_idx: int) -> void:
-	var trunk_mat := _get_mat("tree_trunk", Color("#7c4a2d"), 0.9)
+	var trunk_mat := _get_mat("tree_trunk", Color("#6b4a36"), 0.9)
 	_add_cyl(root, 0.055 * scale_f, 0.085 * scale_f, 0.44 * scale_f, pos + Vector3(0.0, 0.22 * scale_f, 0.0), trunk_mat, 8)
 
 	var c_main: Color
@@ -752,7 +752,7 @@ func _build_forest(root: Node3D, x: int, y: int, variant: int) -> void:
 			0.0,
 			(float((hi >> 5) % 20) / 20.0 - 0.5) * 0.22
 		)
-		var is_pink: bool = (hi % 10) < 4 # ~40% pink sakura trees in forest groves
+		var is_pink: bool = (hi % 10) < 1 # ~10% pale blossom accent trees
 		var sc: float = 1.12 + float(hi % 30) * 0.012
 		_build_tree(root, pos, sc, is_pink, hi)
 
@@ -768,13 +768,13 @@ func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: 
 	var road_w: float = 1.06
 	var curb_w: float = 1.26
 
-	var curb_mat := _get_mat("bridge_deck" if is_bridge else "road_curb", Color("#d6b489") if is_bridge else Color("#e7dbc6"), 0.82)
-	var asphalt_mat := _get_mat("asphalt_bridge" if is_bridge else "asphalt", Color("#4c5368") if is_bridge else Color("#3d4456"), 0.78)
-	var stripe_mat := _get_mat("road_stripe", Color("#fde68a"), 0.6)
+	var curb_mat := _get_mat("bridge_deck" if is_bridge else "road_curb", Color("#b3a58c") if is_bridge else Color("#c9c2b2"), 0.82)
+	var asphalt_mat := _get_mat("asphalt_bridge" if is_bridge else "asphalt", Color("#55585e") if is_bridge else Color("#4a4d52"), 0.78)
+	var stripe_mat := _get_mat("road_stripe", Color("#e8d9ae"), 0.6)
 
 	if is_bridge:
 		# Support piers into water
-		var pier_mat := _get_mat("bridge_pier", Color("#b89b72"), 0.85)
+		var pier_mat := _get_mat("bridge_pier", Color("#9a8a72"), 0.85)
 		_add_box(root, Vector3(0.28, 0.56, 0.28), Vector3(-0.55, -0.14, -0.55), pier_mat)
 		_add_box(root, Vector3(0.28, 0.56, 0.28), Vector3(0.55, -0.14, 0.55), pier_mat)
 		_add_box(root, Vector3(TILE_SIZE - 0.12, 0.10, TILE_SIZE - 0.12), Vector3(0.0, base_y - 0.02, 0.0), curb_mat)
@@ -808,7 +808,7 @@ func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: 
 
 	# Bridge railings
 	if is_bridge:
-		var rail_mat := _get_mat("bridge_rail", Color("#fff5e2"), 0.6)
+		var rail_mat := _get_mat("bridge_rail", Color("#ddd8cc"), 0.6)
 		if not n:
 			_add_box(root, Vector3(TILE_SIZE - 0.16, 0.18, 0.07), Vector3(0.0, base_y + 0.12, -road_w * 0.5 - 0.08), rail_mat)
 		if not s:
@@ -839,9 +839,9 @@ func _build_house(root: Node3D, pos: Vector3, footprint: Vector2, wall_h: float,
 	house.scale = Vector3(1.22, 1.35, 1.22)
 	root.add_child(house)
 
-	var wall_mat := _get_mat("house_wall", Color("#fff6e6"), 0.8)
+	var wall_mat := _get_mat("house_wall", Color("#ece2d0"), 0.8)
 	var roof_mat := _get_mat("roof_%d" % roof_idx, ROOF_COLORS[roof_idx % ROOF_COLORS.size()], 0.62)
-	var chimney_mat := _get_mat("chimney", Color("#7c2d12"), 0.88)
+	var chimney_mat := _get_mat("chimney", Color("#8a5a48"), 0.88)
 	var win_mat := _win_lit_mat if powered else _win_unlit_mat
 
 	# Walls
@@ -875,7 +875,7 @@ func _build_house(root: Node3D, pos: Vector3, footprint: Vector2, wall_h: float,
 func _build_residential(root: Node3D, tile: Dictionary) -> void:
 	var level: int = int(tile.level)
 	if level == 0:
-		_build_zone_plot_frame(root, Color("#22c55e"), "r")
+		_build_zone_plot_frame(root, Color("#578a4e"), "r")
 		return
 
 	var powered: bool = bool(tile.powered)
@@ -885,7 +885,7 @@ func _build_residential(root: Node3D, tile: Dictionary) -> void:
 	var r3: int = (h0 + 2) % ROOF_COLORS.size()
 
 	# Warm stone front path + garden bush
-	var path_mat := _get_mat("sand_path", Color("#f3e5cc"), 0.85)
+	var path_mat := _get_mat("sand_path", Color("#d9cbae"), 0.85)
 	_add_box(root, Vector3(0.24, 0.02, 0.45), Vector3(0.0, 0.01, 0.68), path_mat)
 	var bush_mat := _get_mat("fol_g_1", GREEN_FOLIAGE[1], 0.82)
 	_add_sphere(root, 0.13, Vector3(-0.62, 0.11, 0.62), bush_mat)
@@ -899,7 +899,7 @@ func _build_residential(root: Node3D, tile: Dictionary) -> void:
 		_build_house(root, Vector3(0.0, 0.0, 0.42), Vector2(1.16, 0.68), 0.58, 0.40, r3, powered, 0.0)
 	else:
 		# Lv 3 apartment residence with multi-row glowing windows & rooftop garden
-		var wall_mat := _get_mat("house_wall", Color("#fff6e6"), 0.8)
+		var wall_mat := _get_mat("house_wall", Color("#ece2d0"), 0.8)
 		var roof_mat := _get_mat("roof_%d" % r1, ROOF_COLORS[r1], 0.62)
 		var win_mat := _win_lit_mat if powered else _win_unlit_mat
 
@@ -907,7 +907,7 @@ func _build_residential(root: Node3D, tile: Dictionary) -> void:
 		_add_prism_roof(root, Vector3(1.60, 0.56, 1.48), Vector3(0.0, 1.38 + 0.26, 0.0), roof_mat)
 
 		# Rooftop planter + pink cherry shrubs
-		var planter_mat := _get_mat("rooftop_green", Color("#4ade80"), 0.8)
+		var planter_mat := _get_mat("rooftop_green", Color("#597d4b"), 0.8)
 		var pink_mat := _get_mat("fol_p_2", PINK_FOLIAGE[2], 0.8)
 		_add_box(root, Vector3(0.56, 0.08, 0.32), Vector3(0.0, 1.42, 0.46), planter_mat)
 		_add_sphere(root, 0.11, Vector3(-0.15, 1.51, 0.46), pink_mat)
@@ -926,12 +926,12 @@ func _build_residential(root: Node3D, tile: Dictionary) -> void:
 
 
 func _build_commercial(root: Node3D, tile: Dictionary) -> void:
-	var pad_mat := _get_mat("comm_pad", Color("#d8e0e9"), 0.84)
+	var pad_mat := _get_mat("comm_pad", Color("#c4c8c4"), 0.84)
 	_add_box(root, Vector3(1.82, 0.03, 1.82), Vector3(0.0, 0.015, 0.0), pad_mat)
 
 	var level: int = int(tile.level)
 	if level == 0:
-		_build_zone_plot_frame(root, Color("#0284c7"), "c")
+		_build_zone_plot_frame(root, Color("#5d7d94"), "c")
 		return
 
 	var powered: bool = bool(tile.powered)
@@ -939,9 +939,9 @@ func _build_commercial(root: Node3D, tile: Dictionary) -> void:
 	var h0: int = tile_hash(int(tile.x), int(tile.y), 5)
 	var awning_idx: int = h0 % AWNING_COLORS.size()
 	var awning_mat := _get_mat("awning_%d" % awning_idx, AWNING_COLORS[awning_idx], 0.65)
-	var blue_mat := _get_mat("comm_blue", Color("#0284c7"), 0.55)
-	var sky_mat := _get_mat("comm_sky", Color("#38bdf8"), 0.4)
-	var white_mat := _get_mat("comm_wall", Color("#fffbf2"), 0.78)
+	var blue_mat := _get_mat("comm_blue", Color("#5d7d94"), 0.55)
+	var sky_mat := _get_mat("comm_sky", Color("#7d94a6"), 0.4)
+	var white_mat := _get_mat("comm_wall", Color("#ede8dc"), 0.78)
 
 	if level == 1:
 		# Cozy shopfront (магазин) with colorful striped awning and warm display windows
@@ -968,8 +968,8 @@ func _build_commercial(root: Node3D, tile: Dictionary) -> void:
 				_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(-0.36 + float(col) * 0.36, 0.28 + float(row) * 0.42, 0.62), win_mat)
 				_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(-0.36 + float(col) * 0.36, 0.28 + float(row) * 0.42, -0.62), win_mat)
 	else:
-		var navy_mat := _get_mat("comm_navy", Color("#1e3a8a"), 0.5)
-		var glass_mat := _get_mat("comm_glass", Color("#bae6fd"), 0.3)
+		var navy_mat := _get_mat("comm_navy", Color("#44566b"), 0.5)
+		var glass_mat := _get_mat("comm_glass", Color("#a8bcc4"), 0.3)
 		_add_box(root, Vector3(1.42, 1.10, 1.32), Vector3(0.0, 0.55, 0.0), navy_mat)
 		_add_box(root, Vector3(1.22, 0.55, 1.12), Vector3(0.0, 1.36, 0.0), blue_mat)
 		_add_box(root, Vector3(0.92, 0.18, 0.82), Vector3(0.0, 1.72, 0.0), glass_mat)
@@ -981,22 +981,22 @@ func _build_commercial(root: Node3D, tile: Dictionary) -> void:
 
 
 func _build_industrial(root: Node3D, tile: Dictionary) -> void:
-	var pad_mat := _get_mat("ind_pad", Color("#b4ab9c"), 0.88)
+	var pad_mat := _get_mat("ind_pad", Color("#a39a8c"), 0.88)
 	_add_box(root, Vector3(1.82, 0.03, 1.82), Vector3(0.0, 0.015, 0.0), pad_mat)
 
 	var level: int = int(tile.level)
 	if level == 0:
-		_build_zone_plot_frame(root, Color("#ea580c"), "i")
+		_build_zone_plot_frame(root, Color("#a86a4a"), "i")
 		return
 
 	var powered: bool = bool(tile.powered)
 	var win_mat := _win_lit_mat if powered else _win_unlit_mat
-	var wall_mat := _get_mat("ind_wall_%d" % mini(2, level), Color("#6b655e") if level >= 2 else Color("#8c857b"), 0.86)
-	var roof_mat := _get_mat("ind_roof", Color("#ea580c"), 0.72)
-	var roof_dark_mat := _get_mat("ind_roof_dark", Color("#c2410c"), 0.72)
-	var stack_mat := _get_mat("ind_stack", Color("#44403c"), 0.85)
-	var band_mat := _get_mat("ind_band", Color("#ef4444"), 0.6)
-	var silo_mat := _get_mat("ind_silo", Color("#cbd5e1"), 0.55, 0.2)
+	var wall_mat := _get_mat("ind_wall_%d" % mini(2, level), Color("#6e675e") if level >= 2 else Color("#8a8175"), 0.86)
+	var roof_mat := _get_mat("ind_roof", Color("#a86a4a"), 0.72)
+	var roof_dark_mat := _get_mat("ind_roof_dark", Color("#96604a"), 0.72)
+	var stack_mat := _get_mat("ind_stack", Color("#4c4844"), 0.85)
+	var band_mat := _get_mat("ind_band", Color("#b5654a"), 0.6)
+	var silo_mat := _get_mat("ind_silo", Color("#b8bcba"), 0.55, 0.2)
 
 	# Factory main hall
 	_add_box(root, Vector3(1.48, 0.88, 1.36), Vector3(-0.08, 0.44, 0.06), wall_mat)
@@ -1025,18 +1025,18 @@ func _build_industrial(root: Node3D, tile: Dictionary) -> void:
 
 
 func _build_park(root: Node3D, tile: Dictionary) -> void:
-	var lawn_mat := _get_mat("park_lawn", Color("#47c455"), 0.86)
+	var lawn_mat := _get_mat("park_lawn", Color("#547547"), 0.86)
 	_add_box(root, Vector3(1.86, 0.03, 1.86), Vector3(0.0, 0.015, 0.0), lawn_mat)
 
 	# Sandstone cross footpaths
-	var path_mat := _get_mat("sand_path", Color("#f3e5cc"), 0.85)
+	var path_mat := _get_mat("sand_path", Color("#d9cbae"), 0.85)
 	_add_box(root, Vector3(0.26, 0.04, 1.76), Vector3(0.0, 0.02, 0.0), path_mat)
 	_add_box(root, Vector3(1.76, 0.04, 0.26), Vector3(0.0, 0.02, 0.0), path_mat)
 
 	# Central fountain (фонтан)
-	var basin_mat := _get_mat("fountain_stone", Color("#f6ebd7"), 0.72)
-	var fwater_mat := _get_mat("fountain_water", Color("#06b6d4"), 0.15)
-	var jet_mat := _get_mat("fountain_jet", Color("#a5f3fc"), 0.2)
+	var basin_mat := _get_mat("fountain_stone", Color("#ddd5c2"), 0.72)
+	var fwater_mat := _get_mat("fountain_water", Color("#4a7d84"), 0.15)
+	var jet_mat := _get_mat("fountain_jet", Color("#b8ccd0"), 0.2)
 	_add_cyl(root, 0.40, 0.42, 0.14, Vector3(0.0, 0.07, 0.0), basin_mat, 16)
 	_add_cyl(root, 0.32, 0.32, 0.08, Vector3(0.0, 0.12, 0.0), fwater_mat, 16)
 	_add_cyl(root, 0.07, 0.10, 0.24, Vector3(0.0, 0.20, 0.0), basin_mat, 10)
@@ -1045,7 +1045,7 @@ func _build_park(root: Node3D, tile: Dictionary) -> void:
 	jet.set_meta("jet_phase", float(int(tile.x) + int(tile.y)) * 0.6)
 
 	# Wooden benches
-	var bench_mat := _get_mat("park_bench", Color("#92400e"), 0.85)
+	var bench_mat := _get_mat("park_bench", Color("#7a5a42"), 0.85)
 	_add_box(root, Vector3(0.26, 0.08, 0.10), Vector3(0.0, 0.06, -0.52), bench_mat)
 	_add_box(root, Vector3(0.26, 0.08, 0.10), Vector3(0.0, 0.06, 0.52), bench_mat)
 
@@ -1062,16 +1062,16 @@ func _build_park(root: Node3D, tile: Dictionary) -> void:
 
 func _build_power(root: Node3D, tile: Dictionary) -> void:
 	# Concrete foundation pad
-	var pad_mat := _get_mat("turbine_pad", Color("#eef2f6"), 0.75)
-	var tower_mat := _get_mat("turbine_white", Color("#ffffff"), 0.45)
-	var tip_mat := _get_mat("turbine_tip", Color("#38bdf8"), 0.45)
+	var pad_mat := _get_mat("turbine_pad", Color("#dde0dc"), 0.75)
+	var tower_mat := _get_mat("turbine_white", Color("#ececea"), 0.45)
+	var tip_mat := _get_mat("turbine_tip", Color("#7d94a6"), 0.45)
 	var over := bool(tile.service_overloaded)
 	var beacon_key := "beacon_over" if over else "beacon_ok"
 	var beacon_mat: StandardMaterial3D
 	if _mat_cache.has(beacon_key):
 		beacon_mat = _mat_cache[beacon_key]
 	else:
-		var beacon_col := Color("#ef4444") if over else Color("#facc15")
+		var beacon_col := Color("#b5654a") if over else Color("#c9a86a")
 		beacon_mat = StandardMaterial3D.new()
 		beacon_mat.albedo_color = beacon_col
 		beacon_mat.emission_enabled = true
@@ -1105,10 +1105,10 @@ func _build_clinic(root: Node3D, tile: Dictionary) -> void:
 	var pad_mat := _get_mat("clinic_pad", Color("#ddf3ff"), 0.8)
 	_add_box(root, Vector3(1.84, 0.03, 1.84), Vector3(0.0, 0.015, 0.0), pad_mat)
 
-	var white_mat := _get_mat("clinic_white", Color("#ffffff"), 0.6)
-	var trim_mat := _get_mat("clinic_trim", Color("#0284c7"), 0.55)
-	var sky_mat := _get_mat("comm_sky", Color("#38bdf8"), 0.4)
-	var cross_mat := _get_mat("clinic_cross", Color("#ef4444"), 0.5)
+	var white_mat := _get_mat("clinic_white", Color("#ececea"), 0.6)
+	var trim_mat := _get_mat("clinic_trim", Color("#5d7d94"), 0.55)
+	var sky_mat := _get_mat("comm_sky", Color("#7d94a6"), 0.4)
+	var cross_mat := _get_mat("clinic_cross", Color("#b5654a"), 0.5)
 	var bush_mat := _get_mat("fol_g_1", GREEN_FOLIAGE[1], 0.82)
 	var win_mat := _win_lit_mat if bool(tile.connected) else _win_unlit_mat
 
@@ -1129,7 +1129,7 @@ func _build_clinic(root: Node3D, tile: Dictionary) -> void:
 	_add_sphere(root, 0.13, Vector3(0.74, 0.11, 0.68), bush_mat)
 
 	# Rooftop circular medallion + bold 3D red cross
-	var badge_ring := Color("#ef4444") if bool(tile.service_overloaded) else Color("#38bdf8")
+	var badge_ring := Color("#b5654a") if bool(tile.service_overloaded) else Color("#7d94a6")
 	var ring_mat := _get_mat("clinic_ring_%s" % ("red" if bool(tile.service_overloaded) else "blue"), badge_ring, 0.5)
 	_add_cyl(root, 0.44, 0.44, 0.04, Vector3(0.0, 1.28, 0.0), ring_mat, 20)
 	_add_cyl(root, 0.38, 0.38, 0.05, Vector3(0.0, 1.29, 0.0), white_mat, 20)
