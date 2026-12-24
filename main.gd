@@ -53,6 +53,7 @@ func _ready() -> void:
 	renderer.name = "CityRenderer3D"
 	add_child(renderer)
 	renderer.rebuild_city(city)
+	renderer.sync_season(city)
 	renderer.focus_starter_city(city)
 
 	hud = HudUI.new()
@@ -86,6 +87,12 @@ func _connect_hud_signals() -> void:
 	hud.zoom_requested.connect(func(factor: float) -> void: renderer.zoom_by(factor))
 	hud.event_choice_selected.connect(_on_event_choice_selected)
 	hud.quality_changed.connect(_on_quality_changed)
+	hud.day_cycle_toggled.connect(_on_day_cycle_toggled)
+
+
+func _on_day_cycle_toggled(enabled: bool) -> void:
+	renderer.set_day_cycle_enabled(enabled)
+	_show_status("Цикл дня и заката: вкл" if enabled else "Освещение: постоянный мягкий закат")
 
 
 func _on_intro_dismissed() -> void:
@@ -105,6 +112,7 @@ func _on_new_story_requested() -> void:
 	state.selected_tile = null
 	state.preview_tiles = []
 	renderer.rebuild_city(city)
+	renderer.sync_season(city)
 	renderer.focus_starter_city(city)
 	_overlay_dirty = true
 	_cursor_dirty = true
@@ -182,6 +190,7 @@ func _advance_month() -> void:
 			_show_status(str((elog[elog.size() - 1] as Dictionary).get("text", "")))
 	_check_pending_event_pause()
 	renderer.sync_city_tiles(city)
+	renderer.sync_season(city)
 	_overlay_dirty = true
 	_refresh_hud()
 
@@ -236,6 +245,7 @@ func _on_load_requested() -> void:
 		state.selected_tile = null
 		state.preview_tiles = []
 		renderer.rebuild_city(city)
+		renderer.sync_season(city)
 		renderer.focus_starter_city(city)
 		_overlay_dirty = true
 		_cursor_dirty = true
@@ -256,6 +266,7 @@ func _on_new_starter_requested() -> void:
 	state.selected_tile = null
 	state.preview_tiles = []
 	renderer.rebuild_city(city)
+	renderer.sync_season(city)
 	renderer.focus_starter_city(city)
 	_overlay_dirty = true
 	_cursor_dirty = true
@@ -441,6 +452,7 @@ func _generate_new_map() -> void:
 	state.selected_tile = null
 	state.preview_tiles = []
 	renderer.rebuild_city(city)
+	renderer.sync_season(city)
 	renderer.focus_starter_city(city)
 	_overlay_dirty = true
 	_cursor_dirty = true

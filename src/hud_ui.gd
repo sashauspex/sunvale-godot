@@ -16,6 +16,7 @@ signal fit_map_requested
 signal zoom_requested(factor: float)
 signal event_choice_selected(choice_index: int)
 signal quality_changed(level: int)
+signal day_cycle_toggled(enabled: bool)
 
 const Constants = preload("res://src/constants.gd")
 const CityState = preload("res://src/city_state.gd")
@@ -636,6 +637,14 @@ func _build_modals() -> void:
 		)
 		q_row.add_child(qb)
 		q_btns.append(qb)
+
+	var dc_btn := _btn("Цикл дня и заката: вкл", 11, true, "Плавный цикл суток или постоянный мягкий закат")
+	dc_btn.button_pressed = true
+	dc_btn.toggled.connect(func(on: bool) -> void:
+		dc_btn.text = "Цикл дня и заката: вкл" if on else "Цикл дня и заката: выкл (закат)"
+		day_cycle_toggled.emit(on)
+	)
+	sb.add_child(dc_btn)
 
 	_save_status_label = _label("", 11, TEXT_POS)
 	sb.add_child(_save_status_label)
