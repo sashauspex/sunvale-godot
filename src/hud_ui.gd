@@ -8,7 +8,9 @@ signal tax_rate_changed(rate: int)
 signal save_requested
 signal load_requested
 signal new_starter_requested
+signal new_story_requested
 signal new_random_requested
+signal intro_dismissed
 signal focus_city_requested
 signal fit_map_requested
 signal zoom_requested(factor: float)
@@ -18,6 +20,7 @@ signal quality_changed(level: int)
 const Constants = preload("res://src/constants.gd")
 const CityState = preload("res://src/city_state.gd")
 const Sim = preload("res://src/sim.gd")
+const Story = preload("res://src/story.gd")
 
 const PANEL_BG := Color(0.11, 0.10, 0.11, 0.82)
 const PANEL_BORDER := Color(0.85, 0.78, 0.68, 0.36)
@@ -89,6 +92,7 @@ var _event_text: Label
 var _event_choices_box: VBoxContainer
 var _event_shown_id: String = ""
 var _vignette_rect: ColorRect
+var _modal_intro: Control
 
 
 func _ready() -> void:
@@ -569,7 +573,13 @@ func _build_modals() -> void:
 	var b_load := _btn("Загрузить", 12)
 	b_load.pressed.connect(func() -> void: load_requested.emit())
 	sg.add_child(b_load)
-	var b_starter := _btn("Стартовый город", 12)
+	var b_story := _btn("Сюжетный старт", 12)
+	b_story.pressed.connect(func() -> void:
+		_modal_save.visible = false
+		new_story_requested.emit()
+	)
+	sg.add_child(b_story)
+	var b_starter := _btn("Готовый посёлок", 12)
 	b_starter.pressed.connect(func() -> void:
 		_modal_save.visible = false
 		new_starter_requested.emit()
@@ -639,12 +649,42 @@ func _build_modals() -> void:
 	eb.add_child(_event_choices_box)
 	eb.add_child(_label("Время в городе остановлено, пока вы не примете решение.", 11, TEXT_MUTED))
 
+	# Skippable Story Intro modal (Issue #5)
+	var im := _make_modal_backdrop(Story.INTRO_TITLE, 520.0, true)
+	_modal_intro = im.backdrop
+	var ib: VBoxContainer = im.body
+	var intro_lbl := _label(Story.INTRO_TEXT, 12, TEXT_MAIN)
+	intro_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ib.add_child(intro_lbl)
+	var i_btns := HBoxContainer.new()
+	i_btns.add_theme_constant_override("separation", 8)
+	ib.add_child(i_btns)
+	var b_start := _btn("Начать основание", 12)
+	b_start.pressed.connect(func() -> void:
+		_modal_intro.visible = false
+		intro_dismissed.emit()
+	)
+	i_btns.add_child(b_start)
+	var b_skip := _btn("Пропустить", 12)
+	b_skip.pressed.connect(func() -> void:
+		_modal_intro.visible = false
+		intro_dismissed.emit()
+	)
+	i_btns.add_child(b_skip)
+
+
+func show_story_intro() -> void:
+	if _modal_intro != null:
+		_modal_intro.visible = true
+
 
 func close_all_modals() -> bool:
 	var closed := false
-	for m in [_modal_budget, _modal_save, _modal_help]:
+	for m in [_modal_budget, _modal_save, _modal_help, _modal_intro]:
 		if m != null and m.visible:
 			m.visible = false
+			if m == _modal_intro:
+				intro_dismissed.emit()
 			closed = true
 	return closed
 
@@ -827,16 +867,19 @@ func refresh(city: Dictionary, state: Dictionary) -> void:
 	_overlay_legend.text = leg
 	_overlay_legend.visible = not leg.is_empty()
 
-	# Goal progress & recent log
+	# Goal progress, story chapter & recent log
 	var goal := Sim.get_goal_progress(city)
 	_goal_title.text = str(goal.current_title)
+	var story_step := Story.get_active_step_text(city)
 	if goal.next != null:
 		var nx: Dictionary = goal.next
+		var ch_title := Story.get_chapter_title(str(nx.id), str(nx.title))
 		_goal_next.text = "→ %s" % str(nx.title)
-		_goal_note.text = "Цель: %d (сейчас %d) — грант $%d" % [int(nx.population), int(goal.population), int(nx.grant)]
+		var base_note := "%s · цель %d (сейчас %d), грант $%d" % [ch_title, int(nx.population), int(goal.population), int(nx.grant)]
+		_goal_note.text = (story_step + "\n" + base_note) if not story_step.is_empty() else base_note
 	else:
 		_goal_next.text = "максимум"
-		_goal_note.text = "Все статусы достигнуты!"
+		_goal_note.text = "Все главы истории пройдены!"
 	_goal_bar.value = float(goal.progress) * 100.0
 
 	var elog: Array = city.get("event_log", [])

@@ -118,6 +118,8 @@ var _preview_ok_mat: StandardMaterial3D
 var _preview_bad_mat: StandardMaterial3D
 var _radius_mat: StandardMaterial3D
 var _ambient_particles: CPUParticles3D
+var _story_boat: Node3D
+var _boat_base_y: float = -0.06
 var _quality_level: int = 2
 var _max_people_cap: int = 72
 
@@ -551,6 +553,15 @@ func _apply_camera_transform() -> void:
 
 
 func focus_starter_city(city: Dictionary) -> void:
+	# If in untouched story start, frame west regional entry + meadow + river landing
+	if city.get("story", null) != null and int(city.metrics.population) == 0:
+		var cy: float = floor(float(city.height) * 0.5)
+		camera_target = Vector3(14.0, 0.0, (cy + 0.5) * TILE_SIZE)
+		cam_yaw = deg_to_rad(-28.0)
+		cam_pitch = deg_to_rad(36.0)
+		cam_distance = 22.0
+		_apply_camera_transform()
+		return
 	# Center on the actual built-up starter town so it fills the screen.
 	var sum := Vector2.ZERO
 	var count := 0
@@ -767,6 +778,42 @@ func _build_diorama_base(city: Dictionary) -> void:
 		label.no_depth_test = true
 		label.position = Vector3(0.55, 1.72, road_z - 1.45)
 		diorama_root.add_child(label)
+
+	# Story start landmarks (Issue #5): caravan camp tent by west road + wooden river pier & settler boat
+	if city.get("story", null) != null:
+		var wood_mat := _get_mat("story_wood", Color("#7d5b42"), 0.88)
+		var canvas_mat := _get_mat("story_canvas", Color("#dfd5bf"), 0.82)
+		var hull_mat := _get_mat("story_hull", Color("#6e4933"), 0.78)
+		var sail_mat := _get_mat("story_sail", Color("#e8dfd0"), 0.8)
+
+		# Small settler supply tent near the road entry
+		var cy: int = int(floor(float(city.height) * 0.5))
+		var tent_z: float = (float(cy) - 0.5) * TILE_SIZE + 0.3
+		_add_prism_roof(diorama_root, Vector3(0.85, 0.52, 1.05), Vector3(1.5, 0.26, tent_z), canvas_mat, deg_to_rad(18.0))
+		_add_box(diorama_root, Vector3(0.32, 0.20, 0.24), Vector3(2.3, 0.10, tent_z + 0.25), wood_mat)
+
+		# Find river tile near middle row for wooden pier + bobbing settler boat
+		for x in range(int(city.width)):
+			var rt: Dictionary = city.grid[cy][x]
+			if rt.terrain == Constants.TERRAIN.WATER:
+				var bx: float = (float(x) + 0.5) * TILE_SIZE
+				var bz: float = (float(cy) + 0.5) * TILE_SIZE
+				# Wooden pier extending from west bank into water
+				_add_box(diorama_root, Vector3(1.2, 0.08, 0.65), Vector3(bx - 0.7, 0.06, bz), wood_mat)
+				_add_cyl(diorama_root, 0.05, 0.05, 0.42, Vector3(bx - 1.1, -0.10, bz - 0.25), wood_mat, 6)
+				_add_cyl(diorama_root, 0.05, 0.05, 0.42, Vector3(bx - 1.1, -0.10, bz + 0.25), wood_mat, 6)
+				_add_cyl(diorama_root, 0.05, 0.05, 0.42, Vector3(bx - 0.2, -0.10, bz - 0.25), wood_mat, 6)
+				_add_cyl(diorama_root, 0.05, 0.05, 0.42, Vector3(bx - 0.2, -0.10, bz + 0.25), wood_mat, 6)
+				# Settler boat bobbing next to the pier
+				var boat := Node3D.new()
+				boat.position = Vector3(bx + 0.35, -0.06, bz)
+				diorama_root.add_child(boat)
+				_add_box(boat, Vector3(0.46, 0.14, 1.02), Vector3(0.0, 0.0, 0.0), hull_mat)
+				_add_cyl(boat, 0.02, 0.025, 0.72, Vector3(0.0, 0.38, 0.0), wood_mat, 6)
+				_add_box(boat, Vector3(0.03, 0.44, 0.38), Vector3(0.06, 0.46, -0.06), sail_mat, deg_to_rad(15.0))
+				_story_boat = boat
+				_boat_base_y = boat.position.y
+				break
 
 
 func _compute_tile_sig(city: Dictionary, x: int, y: int) -> String:
@@ -1809,6 +1856,10 @@ func update_animations(dt: float, paused: bool, time_sec: float) -> void:
 		if is_instance_valid(node):
 			node.position.y = float(a.base_y) + sin(time_sec * 3.2 + float(a.phase)) * 0.08
 			node.rotation.y = time_sec * 1.8
+
+	if _story_boat != null and is_instance_valid(_story_boat):
+		_story_boat.position.y = _boat_base_y + sin(time_sec * 1.6) * 0.035
+		_story_boat.rotation.z = sin(time_sec * 1.1) * 0.06
 
 
 func update_cursor_and_previews(city: Dictionary, state: Dictionary) -> void:

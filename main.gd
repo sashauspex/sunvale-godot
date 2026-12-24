@@ -46,7 +46,7 @@ func _ready() -> void:
 	if loaded is Dictionary and not (loaded as Dictionary).is_empty():
 		city = loaded
 	else:
-		city = Sim.create_city(2026, Constants.GRID_WIDTH, Constants.GRID_HEIGHT, true)
+		city = Sim.create_story_city(2026, Constants.GRID_WIDTH, Constants.GRID_HEIGHT)
 	_known_milestones = (city.get("completed_milestones", []) as Array).size()
 
 	renderer = CityRenderer3D.new()
@@ -60,6 +60,13 @@ func _ready() -> void:
 	_connect_hud_signals()
 	_refresh_hud()
 	_check_pending_event_pause()
+	_maybe_show_intro()
+
+
+func _maybe_show_intro() -> void:
+	var st: Variant = city.get("story", null)
+	if st is Dictionary and not bool((st as Dictionary).get("intro_seen", false)):
+		hud.show_story_intro()
 
 
 func _connect_hud_signals() -> void:
@@ -71,12 +78,39 @@ func _connect_hud_signals() -> void:
 	hud.save_requested.connect(_on_save_requested)
 	hud.load_requested.connect(_on_load_requested)
 	hud.new_starter_requested.connect(_on_new_starter_requested)
+	hud.new_story_requested.connect(_on_new_story_requested)
 	hud.new_random_requested.connect(_generate_new_map)
+	hud.intro_dismissed.connect(_on_intro_dismissed)
 	hud.focus_city_requested.connect(func() -> void: renderer.focus_starter_city(city))
 	hud.fit_map_requested.connect(func() -> void: renderer.fit_to_city(city))
 	hud.zoom_requested.connect(func(factor: float) -> void: renderer.zoom_by(factor))
 	hud.event_choice_selected.connect(_on_event_choice_selected)
 	hud.quality_changed.connect(_on_quality_changed)
+
+
+func _on_intro_dismissed() -> void:
+	var st: Variant = city.get("story", null)
+	if st is Dictionary:
+		var st_dict: Dictionary = st
+		st_dict["intro_seen"] = true
+		city["story"] = st_dict
+		Sim.save_city_to_file(city, SAVE_PATH)
+
+
+func _on_new_story_requested() -> void:
+	city = Sim.create_story_city(2026, Constants.GRID_WIDTH, Constants.GRID_HEIGHT)
+	_known_milestones = (city.get("completed_milestones", []) as Array).size()
+	_speed_before_event = -1
+	sim_accumulator = 0.0
+	state.selected_tile = null
+	state.preview_tiles = []
+	renderer.rebuild_city(city)
+	renderer.focus_starter_city(city)
+	_overlay_dirty = true
+	_cursor_dirty = true
+	Sim.save_city_to_file(city, SAVE_PATH)
+	_refresh_hud()
+	_maybe_show_intro()
 
 
 func _on_quality_changed(level: int) -> void:
@@ -396,7 +430,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _generate_new_map() -> void:
 	var new_seed := rng.randi_range(1000, 999999)
-	city = Sim.create_city(new_seed, Constants.GRID_WIDTH, Constants.GRID_HEIGHT, true)
+	city = Sim.create_story_city(new_seed, Constants.GRID_WIDTH, Constants.GRID_HEIGHT)
 	_known_milestones = (city.get("completed_milestones", []) as Array).size()
 	_speed_before_event = -1
 	sim_accumulator = 0.0
@@ -407,7 +441,8 @@ func _generate_new_map() -> void:
 	_overlay_dirty = true
 	_cursor_dirty = true
 	Sim.save_city_to_file(city, SAVE_PATH)
-	_show_status("Новая карта #%d" % new_seed)
+	_show_status("Новая долина #%d" % new_seed)
+	_maybe_show_intro()
 
 
 func _get_line_tiles(start: Vector2i, end: Vector2i) -> Array:
