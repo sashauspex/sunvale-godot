@@ -17,6 +17,7 @@ signal zoom_requested(factor: float)
 signal event_choice_selected(choice_index: int)
 signal quality_changed(level: int)
 signal day_cycle_toggled(enabled: bool)
+signal sound_toggled(enabled: bool)
 
 const Constants = preload("res://src/constants.gd")
 const CityState = preload("res://src/city_state.gd")
@@ -343,6 +344,14 @@ func _build_top_bar() -> void:
 	var btn_city := _btn("Город", 11, false, "Сохранить, загрузить, новая карта")
 	btn_city.pressed.connect(func() -> void: _modal_save.visible = true)
 	hbox.add_child(btn_city)
+
+	var btn_sound := _btn("Звук", 11, true, "Включить или выключить звук и эмбиент")
+	btn_sound.button_pressed = true
+	btn_sound.toggled.connect(func(on: bool) -> void:
+		btn_sound.text = "Звук" if on else "Тихо"
+		sound_toggled.emit(on)
+	)
+	hbox.add_child(btn_sound)
 
 	var btn_help := _btn("?", 12, false, "Руководство мэра")
 	btn_help.pressed.connect(func() -> void: _modal_help.visible = true)
