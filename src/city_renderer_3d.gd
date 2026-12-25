@@ -2824,8 +2824,12 @@ func sync_people(city: Dictionary, dt: float, paused: bool, time_sec: float) -> 
 		var dir := p1 - p0
 		if dir.length_squared() > 0.001:
 			pnode.rotation.y = atan2(dir.x, dir.z)
-			var sidewalk_off: float = 0.56 if CityState.is_road_like(tile) else 0.14
-			var perp := Vector3(dir.z, 0.0, -dir.x).normalized() * sidewalk_off * float(p.side)
+			var sidewalk_off: float = 0.14
+			if CityState.is_road_like(tile):
+				var p_tier: int = Transit.get_road_tier(tile)
+				var rw_p: float = 1.06 if p_tier == 0 else (1.38 if p_tier == 1 else 1.66)
+				sidewalk_off = minf(0.90, rw_p * 0.5 + 0.07)
+			var perp := Vector3(-dir.z, 0.0, dir.x).normalized() * sidewalk_off * float(p.side)
 			pos += perp
 		pnode.position = pos
 
