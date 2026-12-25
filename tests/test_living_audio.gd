@@ -5,8 +5,12 @@ const CityRenderer3D = preload("res://src/city_renderer_3d.gd")
 const Sim = preload("res://src/sim.gd")
 
 
+var _failed: bool = false
+
+
 func _assert(cond: bool, msg: String) -> void:
 	if not cond:
+		_failed = true
 		printerr("FAIL: " + msg)
 		quit(1)
 
@@ -50,5 +54,8 @@ func _init() -> void:
 	_assert(renderer.get_season_index() == 3, "January (year 2) maps to winter")
 	renderer.free()
 
+	if _failed:
+		quit(1)
+		return
 	print("ALL LIVING CITY & AUDIO TESTS PASSED")
 	quit(0)

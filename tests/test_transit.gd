@@ -6,8 +6,12 @@ const Sim = preload("res://src/sim.gd")
 const Transit = preload("res://src/transit.gd")
 
 
+var _failed: bool = false
+
+
 func _assert(cond: bool, msg: String) -> void:
 	if not cond:
+		_failed = true
 		printerr("FAIL: " + msg)
 		quit(1)
 
@@ -58,5 +62,8 @@ func _init() -> void:
 	_assert(int(r_road.get("road_tier", 0)) == 2, "road_tier preserved in save")
 	_assert(str(r_road.get("transit_stop", "")) == "bus", "transit_stop preserved in save")
 
+	if _failed:
+		quit(1)
+		return
 	print("ALL ROAD TIER & TRANSIT TESTS PASSED")
 	quit(0)
