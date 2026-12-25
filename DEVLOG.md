@@ -252,7 +252,7 @@ Muse установила Godot 4.8 headless, тестовая сцена с з�
 - [x] **Задача 2 — 3D-индикация проблем, кеш дорог/пешеходов, фиксы `sync_cars` и `transit.gd`:** учёт `power_overload`/`clinic_overload`/`conn_road_mask` в `_compute_tile_sig`, отдельные маячки над зданиями (высота по уровню: нет связи, перегрузка сети, нет света, перегрузка службы), защита `sync_cars` от сноса целевого тайла, кеш дорог/тротуаров, устранение двойного списания билетов при перекрытии автобуса и трамвая.
 - [x] **Задача 3 — Живой город и визуальный полиш (приглушённая палитра):** пешеходные переходы на перекрёстках, рельсы трамвая на активных маршрутах, 3-ступенчатое плавное затухание дыма фабрик и домов.
 - [x] **Задача 4 — UX, модификаторы событий, график трендов, стоимость мазка и сохранение настроек:** превью стоимости/количества клеток при перетаскивании, показ временных модификаторов счастья в HUD/бюджете, график истории за 36 мес (`Control._draw()`), фикс `ESC` при активном событии, сохранение качества/цикла дня/звука в `user://sunvale_settings.cfg`.
-- [ ] **Задача 5 — Windows-экспорт workflow и расширенные автотесты:** `.github/workflows/windows-release.yml` (`workflow_dispatch`), автотест `tests/test_renderer_logic.gd` и расширение `test_transit.gd` / `test_ui_smoke.gd`.
+- [x] **Задача 5 — Windows-экспорт workflow и расширенные автотесты:** `.github/workflows/windows-release.yml` (`workflow_dispatch`), автотест `tests/test_renderer_logic.gd` и расширение `test_transit.gd` / `test_ui_smoke.gd`.
 - [ ] **Задача 6 — Проверка живого Web-билда (Playwright) / статический аудит и актуализация `PORTING.md`.**
 
 ## 2026-12-25 — Четвёртый запуск, Задача 1: CI PR-гейт, стык въезда, окна/дормеры крыш и поворот зданий
@@ -294,3 +294,9 @@ Muse установила Godot 4.8 headless, тестовая сцена с з�
 - **Фикс `ESC` при активном событии** ([main.gd](main.gd)): нажатие `ESC` при открытом незакрываемом окне события больше не сбрасывает выбранный инструмент на «Осмотр».
 - **Сохранение настроек** ([main.gd](main.gd), [hud_ui.gd](src/hud_ui.gd)): добавлены `load_settings` / `save_settings` (`user://sunvale_settings.cfg`) для качества графики, цикла дня/заката и звука, плюс синхронизация кнопок через `set_quality_selection`, `set_day_cycle_selection`, `set_sound_selection`.
 - PR #28 и PR #29 проверяются автоматически через Godot 4.8 headless `test` job.
+
+## 2026-12-25 — Четвёртый запуск, Задача 5: Windows-сборка в CI и автотесты рендер-логики/UX
+- Добавлен ручной workflow [windows-release.yml](.github/workflows/windows-release.yml) (`workflow_dispatch`): прогоняет все `tests/test_*.gd` в Godot 4.8 headless, экспортирует `build/windows/Sunvale.exe` по пресету `Windows Desktop` (`export_presets.cfg`) и публикует артефакт `Sunvale-Windows-x86_64` на 14 дней.
+- Добавлен автотест [test_renderer_logic.gd](tests/test_renderer_logic.gd) (автоматически подхватывается CI PR-гейтом): проверяет `get_road_facing_yaw` (S/E/N/W и приоритет подключённой дороги), `get_alert_beacon_spec` (высота по уровню, причины `disconnected` / `service_overloaded` / `power_overload` / `unpowered`) и `_compute_tile_sig` (перегрузки, `conn_road_mask`, `_tram_rail_tiles`).
+- Расширен [test_ui_smoke.gd](tests/test_ui_smoke.gd): проверки `Sim.compute_drag_cost`, `HudUI.format_modifiers_text`, `HistoryChart.set_history` и roundtrip настроек `ConfigFile` (`save_settings` / `load_settings`).
+- PR #30 (Задача 4) прошёл Godot 4.8 headless `test` job в CI (`run 51855858000`, 9 с).
