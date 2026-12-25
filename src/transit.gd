@@ -204,6 +204,10 @@ static func recompute_transit(city: Dictionary) -> Dictionary:
 	var upkeep: int = 0
 	var riders: int = 0
 	var ticket_rev_f: float = 0.0
+	var best_traffic_red := {}
+	var best_pol_red := {}
+	var traffic_targets := {}
+	var pol_targets := {}
 
 	for spec in [{"kind": "bus", "stops": bus_stops}, {"kind": "tram", "stops": tram_stops}]:
 		var kind: String = str(spec.kind)
@@ -234,13 +238,15 @@ static func recompute_transit(city: Dictionary) -> Dictionary:
 					nt["transit_covered"] = true
 					nt["transit_bonus"] = maxf(float(nt.get("transit_bonus", 0.0)), hap_b)
 					nt["land_value_bonus"] = maxf(float(nt.get("land_value_bonus", 0.0)), lv_b)
+					var tkey := "%d,%d" % [int(nt.x), int(nt.y)]
 					if CityState.is_road_like(nt):
-						nt.traffic = int(floor(float(int(nt.traffic)) * (1.0 - traff_red)))
+						best_traffic_red[tkey] = maxf(float(best_traffic_red.get(tkey, 0.0)), traff_red)
+						traffic_targets[tkey] = nt
 					else:
-						nt.pollution = maxf(0.0, float(nt.pollution) * (1.0 - pol_red))
-					var skey := "%d,%d" % [int(nt.x), int(nt.y)]
-					if not served_tiles.has(skey) and nt.type == Constants.TILE_TYPE.RESIDENTIAL:
-						served_tiles[skey] = true
+						best_pol_red[tkey] = maxf(float(best_pol_red.get(tkey, 0.0)), pol_red)
+						pol_targets[tkey] = nt
+					if not served_tiles.has(tkey) and nt.type == Constants.TILE_TYPE.RESIDENTIAL:
+						served_tiles[tkey] = true
 						var rp: int = int(nt.population)
 						riders += rp
 						ticket_rev_f += float(rp) * fare
@@ -255,8 +261,19 @@ static func recompute_transit(city: Dictionary) -> Dictionary:
 				for pt in seg:
 					if route_path.is_empty() or route_path[route_path.size() - 1] != pt:
 						route_path.append(pt)
+			# Avoid stalling for a full segment when closing loop back onto start stop
+			if route_path.size() >= 2 and route_path[route_path.size() - 1] == route_path[0]:
+				route_path.pop_back()
 			if route_path.size() >= 2:
 				all_routes.append({"kind": kind, "path": route_path})
+
+	# Apply strongest stop reduction once per covered tile (no multiplicative stacking)
+	for tk in best_traffic_red.keys():
+		var rt: Dictionary = traffic_targets[tk]
+		rt.traffic = int(floor(float(int(rt.traffic)) * (1.0 - float(best_traffic_red[tk]))))
+	for pk in best_pol_red.keys():
+		var pt_tile: Dictionary = pol_targets[pk]
+		pt_tile.pollution = maxf(0.0, float(pt_tile.pollution) * (1.0 - float(best_pol_red[pk])))
 
 	city["transit_routes"] = all_routes
 	return {

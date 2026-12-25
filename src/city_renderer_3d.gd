@@ -993,6 +993,8 @@ func _spawn_construction_scaffold(x: int, y: int, new_level: int) -> void:
 	_active_scaffolds.append({
 		"node": sc,
 		"jib": jib,
+		"x": x,
+		"y": y,
 		"time_left": 10.0,
 		"total": 10.0,
 		"phase": float(x + y) * 0.7,
@@ -1229,6 +1231,7 @@ func rebuild_city(city: Dictionary) -> void:
 	_alert_beacons.clear()
 	_house_smoke_puffs.clear()
 	_season_garlands.clear()
+	_story_boat = null
 
 	_build_diorama_base(city)
 	_build_river_boats(city)
@@ -1324,9 +1327,9 @@ func _build_diorama_base(city: Dictionary) -> void:
 		var asphalt := _get_textured_mat("outside_asphalt", Color("#4c4f52"), "asphalt", 0.90, 0.0, 4.0, 0.45)
 		var stripe := _get_mat("outside_stripe", Color("#e8d9ae"), 0.6)
 		var rail_mat := _get_mat("outside_guardrail", Color("#b8b3a6"), 0.55, 0.25)
-		_add_box(diorama_root, Vector3(48.0, 0.10, 2.18), Vector3(-24.0, -0.02, road_z), asphalt)
+		_add_box(diorama_root, Vector3(48.0, 0.10, 2.18), Vector3(-24.0, 0.01, road_z), asphalt)
 		for i in range(21):
-			_add_box(diorama_root, Vector3(1.1, 0.04, 0.14), Vector3(-1.2 - float(i) * 2.2, 0.05, road_z), stripe)
+			_add_box(diorama_root, Vector3(1.1, 0.02, 0.14), Vector3(-1.2 - float(i) * 2.2, 0.066, road_z), stripe)
 		# Guardrails along regional road
 		_add_box(diorama_root, Vector3(46.0, 0.12, 0.08), Vector3(-24.0, 0.18, road_z - 1.18), rail_mat)
 		_add_box(diorama_root, Vector3(46.0, 0.12, 0.08), Vector3(-24.0, 0.18, road_z + 1.18), rail_mat)
@@ -1359,18 +1362,20 @@ func _build_diorama_base(city: Dictionary) -> void:
 		var hull_mat := _get_mat("story_hull", Color("#6e4933"), 0.78)
 		var sail_mat := _get_mat("story_sail", Color("#e8dfd0"), 0.8)
 
-		# Small settler supply tent near the road entry
+		# Small settler supply tent near the road entry (tile cleared in seed_story_landing)
 		var cy: int = int(floor(float(city.height) * 0.5))
 		var tent_z: float = (float(cy) - 0.5) * TILE_SIZE + 0.3
 		_add_prism_roof(diorama_root, Vector3(0.85, 0.52, 1.05), Vector3(1.5, 0.26, tent_z), canvas_mat, deg_to_rad(18.0))
 		_add_box(diorama_root, Vector3(0.32, 0.20, 0.24), Vector3(2.3, 0.10, tent_z + 0.25), wood_mat)
 
-		# Find river tile near middle row for wooden pier + bobbing settler boat
+		# Place wooden pier + bobbing settler boat one tile south of main road row cy
+		# so players can extend a bridge east along cy without clipping the pier.
+		var pier_row: int = mini(int(city.height) - 1, cy + 1)
 		for x in range(int(city.width)):
-			var rt: Dictionary = city.grid[cy][x]
+			var rt: Dictionary = city.grid[pier_row][x]
 			if rt.terrain == Constants.TERRAIN.WATER:
 				var bx: float = (float(x) + 0.5) * TILE_SIZE
-				var bz: float = (float(cy) + 0.5) * TILE_SIZE
+				var bz: float = (float(pier_row) + 0.5) * TILE_SIZE
 				# Wooden pier extending from west bank into water
 				_add_box(diorama_root, Vector3(1.2, 0.08, 0.65), Vector3(bx - 0.7, 0.06, bz), wood_mat)
 				_add_cyl(diorama_root, 0.05, 0.05, 0.42, Vector3(bx - 1.1, -0.10, bz - 0.25), wood_mat, 6)
@@ -1440,6 +1445,17 @@ func sync_city_tiles(city: Dictionary) -> void:
 				rebuilt_any = true
 
 	if rebuilt_any:
+		for si in range(_active_scaffolds.size() - 1, -1, -1):
+			var sc: Dictionary = _active_scaffolds[si]
+			var sx: int = int(sc.get("x", -1))
+			var sy: int = int(sc.get("y", -1))
+			var st: Variant = CityState.get_tile(city, sx, sy)
+			var still_zone: bool = st != null and st.type in [Constants.TILE_TYPE.RESIDENTIAL, Constants.TILE_TYPE.COMMERCIAL, Constants.TILE_TYPE.INDUSTRIAL] and int(st.level) >= 1
+			if not still_zone:
+				var snode: Node3D = sc.node
+				if is_instance_valid(snode):
+					snode.queue_free()
+				_active_scaffolds.remove_at(si)
 		_refresh_animated_refs()
 
 
@@ -1844,17 +1860,30 @@ func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: 
 	if not n and not s and not w and not e:
 		_add_box(root, Vector3(0.32, 0.015, 0.08), Vector3(0.0, base_y + 0.065, 0.0), stripe_mat)
 
-	# Transit stop shelter (bus or tram)
+	# Transit stop shelter (bus or tram), placed on a non-road side inside tile bounds
 	var stop_kind: String = str(tile.get("transit_stop", ""))
 	if not stop_kind.is_empty():
 		var stop_roof_col: Color = Color("#4d7a64") if stop_kind == "bus" else Color("#526d8a")
 		var stop_roof_mat := _get_mat("stop_roof_%s" % stop_kind, stop_roof_col, 0.55)
 		var stop_pole_mat := _get_mat("lamp_pole", Color("#3a3d42"), 0.55, 0.45)
-		var sz_off: float = -(road_w * 0.5 + 0.14)
-		_add_cyl(root, 0.025, 0.025, 0.54, Vector3(-0.26, base_y + 0.27, sz_off), stop_pole_mat, 6)
-		_add_cyl(root, 0.025, 0.025, 0.54, Vector3(0.26, base_y + 0.27, sz_off), stop_pole_mat, 6)
-		_add_box(root, Vector3(0.64, 0.06, 0.26), Vector3(0.0, base_y + 0.54, sz_off), stop_roof_mat)
-		_add_box(root, Vector3(0.08, 0.14, 0.04), Vector3(0.38, base_y + 0.62, sz_off), stop_roof_mat)
+		var s_off: float = minf(0.84, road_w * 0.5 + 0.08)
+		var shelter := Node3D.new()
+		if not n:
+			shelter.position = Vector3(0.0, base_y, -s_off)
+		elif not s:
+			shelter.position = Vector3(0.0, base_y, s_off)
+			shelter.rotation.y = PI
+		elif not e:
+			shelter.position = Vector3(s_off, base_y, 0.0)
+			shelter.rotation.y = -PI * 0.5
+		else:
+			shelter.position = Vector3(-s_off, base_y, 0.0)
+			shelter.rotation.y = PI * 0.5
+		root.add_child(shelter)
+		_add_cyl(shelter, 0.024, 0.024, 0.54, Vector3(-0.26, 0.27, 0.0), stop_pole_mat, 6)
+		_add_cyl(shelter, 0.024, 0.024, 0.54, Vector3(0.26, 0.27, 0.0), stop_pole_mat, 6)
+		_add_box(shelter, Vector3(0.62, 0.06, 0.24), Vector3(0.0, 0.54, 0.0), stop_roof_mat)
+		_add_box(shelter, Vector3(0.08, 0.14, 0.04), Vector3(0.36, 0.62, 0.0), stop_roof_mat)
 
 	# Warm sunset streetlamps on alternating road edges
 	if not is_bridge and ((x + y) % 2 == 0):
@@ -2429,13 +2458,14 @@ func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
 	while cars.size() < desired_cars:
 		var col: Color = CAR_PALETTE[_rng.randi_range(0, CAR_PALETTE.size() - 1)]
 		if oc2 != null and cars.size() % 2 == 0:
-			# Through traffic: enters from the outside world at the map edge
+			# Through traffic: enters from the outside world far down the west regional road
 			cars.append({
 				"x": int(oc2.x), "y": int(oc2.y),
 				"tx": int(oc2.x) + 1, "ty": int(oc2.y),
-				"progress": -_rng.randf() * 3.0,
+				"progress": -4.0 - _rng.randf() * 11.0,
 				"speed": 0.9 + _rng.randf() * 0.6,
 				"through": true,
+				"exiting": false,
 				"yaw": PI * 0.5,
 			})
 		else:
@@ -2450,6 +2480,7 @@ func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
 				"progress": _rng.randf(),
 				"speed": 0.9 + _rng.randf() * 0.6,
 				"through": false,
+				"exiting": false,
 				"yaw": 0.0,
 			})
 		var cnode := _create_car_node(col)
@@ -2472,42 +2503,58 @@ func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
 			car.tx = int(r.x)
 			car.ty = int(r.y)
 			car.progress = 0.0
+			car["exiting"] = false
 			continue
 
+		var is_exiting: bool = bool(car.get("exiting", false))
 		if not paused:
 			var ratio: float = float(tile.traffic) / float(Transit.get_road_capacity(tile))
 			var slowdown: float = 0.35 if ratio > 0.9 else (0.65 if ratio > 0.55 else 1.0)
 			car.progress = float(car.progress) + dt * float(car.speed) * slowdown * 1.35
 
-			if float(car.progress) >= 1.0:
+			if is_exiting:
+				if oc2 == null or float(car.progress) >= 16.5:
+					car["exiting"] = false
+					if oc2 != null:
+						car.x = int(oc2.x)
+						car.y = int(oc2.y)
+						car.tx = int(oc2.x) + 1
+						car.ty = int(oc2.y)
+						car.progress = -15.5 - _rng.randf() * 2.0
+						car.yaw = PI * 0.5
+					else:
+						car.progress = 0.0
+			elif float(car.progress) >= 1.0:
 				var prev_x: int = int(car.x)
 				var prev_y: int = int(car.y)
 				car.x = int(car.tx)
 				car.y = int(car.ty)
 				car.progress = 0.0
-				# Reached the edge heading out: leave the map, re-enter later
+				# Reached the edge heading west: drive smoothly out along regional highway
 				if oc2 != null and int(car.x) == int(oc2.x) and int(car.y) == int(oc2.y) and prev_x > int(car.x):
-					car.tx = int(oc2.x) + 1
+					car.tx = int(oc2.x) - 1
 					car.ty = int(oc2.y)
-					car.progress = -1.0 - _rng.randf() * 3.0
-					continue
-
-				var neighbors := _get_road_neighbors(city, int(car.x), int(car.y))
-				if neighbors.is_empty():
-					car.tx = int(car.x)
-					car.ty = int(car.y)
+					car.progress = 0.0
+					car["exiting"] = true
+					is_exiting = true
 				else:
-					var forward: Array = []
-					for n in neighbors:
-						if int(n.x) != prev_x or int(n.y) != prev_y:
-							forward.append(n)
-					var pool: Array = forward if not forward.is_empty() else neighbors
-					var next_tile: Dictionary = pool[_rng.randi_range(0, pool.size() - 1)]
-					car.tx = int(next_tile.x)
-					car.ty = int(next_tile.y)
+					var neighbors := _get_road_neighbors(city, int(car.x), int(car.y))
+					if neighbors.is_empty():
+						car.tx = int(car.x)
+						car.ty = int(car.y)
+					else:
+						var forward: Array = []
+						for n in neighbors:
+							if int(n.x) != prev_x or int(n.y) != prev_y:
+								forward.append(n)
+						var pool: Array = forward if not forward.is_empty() else neighbors
+						var next_tile: Dictionary = pool[_rng.randi_range(0, pool.size() - 1)]
+						car.tx = int(next_tile.x)
+						car.ty = int(next_tile.y)
 
 		var cnode: Node3D = _car_nodes[i]
-		cnode.visible = float(car.progress) >= -16.0
+		is_exiting = bool(car.get("exiting", false))
+		cnode.visible = (float(car.progress) <= 17.5) if is_exiting else (float(car.progress) >= -17.5)
 		var p0 := Vector3((float(car.x) + 0.5) * TILE_SIZE, 0.0, (float(car.y) + 0.5) * TILE_SIZE)
 		var p1 := Vector3((float(car.tx) + 0.5) * TILE_SIZE, 0.0, (float(car.ty) + 0.5) * TILE_SIZE)
 		var pos := p0.lerp(p1, float(car.progress))
@@ -2523,7 +2570,8 @@ func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
 			cur_yaw = lerp_angle(cur_yaw, target_angle, clampf(dt * 9.0, 0.0, 1.0)) if not paused else target_angle
 			car.yaw = cur_yaw
 			cnode.rotation.y = cur_yaw
-			var right_lane := Vector3(dir.z, 0.0, -dir.x).normalized() * 0.24
+			# Right-hand traffic lane in Godot 3D: forward.cross(UP) = (-dir.z, 0, dir.x)
+			var right_lane := Vector3(-dir.z, 0.0, dir.x).normalized() * 0.24
 			pos += right_lane
 		cnode.position = pos
 
@@ -2979,6 +3027,8 @@ func _create_transit_vehicle_node(kind: String) -> Node3D:
 	_add_box(veh, Vector3(0.28, 0.04, length - 0.04), Vector3(0.0, 0.27, 0.0), trim_mat)
 	_add_box(veh, Vector3(0.07, 0.05, 0.03), Vector3(-0.09, 0.10, length * 0.5 + 0.01), _headlight_mat)
 	_add_box(veh, Vector3(0.07, 0.05, 0.03), Vector3(0.09, 0.10, length * 0.5 + 0.01), _headlight_mat)
+	_add_box(veh, Vector3(0.07, 0.04, 0.025), Vector3(-0.09, 0.10, -length * 0.5 - 0.01), _taillight_mat)
+	_add_box(veh, Vector3(0.07, 0.04, 0.025), Vector3(0.09, 0.10, -length * 0.5 - 0.01), _taillight_mat)
 	return veh
 
 
@@ -2991,7 +3041,7 @@ func sync_transit_vehicles(city: Dictionary, dt: float, paused: bool) -> void:
 		var vnode := _create_transit_vehicle_node(str(rt.kind))
 		transit_root.add_child(vnode)
 		_transit_nodes.append(vnode)
-		_transit_states.append({"seg": 0, "t": 0.0, "kind": str(rt.kind)})
+		_transit_states.append({"seg": 0, "t": 0.0, "kind": str(rt.kind), "yaw": 0.0, "lane": Vector3.ZERO})
 	while _transit_nodes.size() > routes.size():
 		var rem: Node3D = _transit_nodes.pop_back()
 		if rem != null:
@@ -3028,6 +3078,14 @@ func sync_transit_vehicles(city: Dictionary, dt: float, paused: bool) -> void:
 		var dir := p1 - p0
 		var pos := p0.lerp(p1, float(st.t))
 		if dir.length_squared() > 0.001:
-			vn.rotation.y = atan2(dir.x, dir.z)
-			pos += Vector3(dir.z, 0.0, -dir.x).normalized() * 0.28
+			var target_yaw: float = atan2(dir.x, dir.z)
+			var cur_yaw: float = float(st.get("yaw", target_yaw))
+			cur_yaw = lerp_angle(cur_yaw, target_yaw, clampf(dt * 8.0, 0.0, 1.0)) if not paused else target_yaw
+			st["yaw"] = cur_yaw
+			vn.rotation.y = cur_yaw
+			var right_lane := Vector3(-dir.z, 0.0, dir.x).normalized() * 0.28
+			st["lane"] = right_lane
+			pos += right_lane
+		else:
+			pos += st.get("lane", Vector3.ZERO) as Vector3
 		vn.position = pos
