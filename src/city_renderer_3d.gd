@@ -135,6 +135,9 @@ var _lamp_bulb_mat: StandardMaterial3D
 var _lamp_pool_mat: StandardMaterial3D
 var _smoke_mat: StandardMaterial3D
 var _house_smoke_mat: StandardMaterial3D
+var _smoke_stage_mats: Array = []
+var _house_smoke_stage_mats: Array = []
+var _tram_rail_tiles: Dictionary = {}
 var _cursor_mat: StandardMaterial3D
 var _preview_ok_mat: StandardMaterial3D
 var _preview_bad_mat: StandardMaterial3D
@@ -393,14 +396,28 @@ func _init_shared_materials() -> void:
 	_lamp_pool_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	_smoke_mat = StandardMaterial3D.new()
-	_smoke_mat.albedo_color = Color(0.95, 0.84, 0.78, 0.65)
+	_smoke_mat.albedo_color = Color(0.95, 0.84, 0.78, 0.58)
 	_smoke_mat.roughness = 1.0
 	_smoke_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_smoke_stage_mats.clear()
+	for sa in [0.58, 0.34, 0.14]:
+		var sm := StandardMaterial3D.new()
+		sm.albedo_color = Color(0.95, 0.86, 0.80, float(sa))
+		sm.roughness = 1.0
+		sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_smoke_stage_mats.append(sm)
 
 	_house_smoke_mat = StandardMaterial3D.new()
 	_house_smoke_mat.albedo_color = Color(0.92, 0.88, 0.84, 0.42)
 	_house_smoke_mat.roughness = 1.0
 	_house_smoke_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_house_smoke_stage_mats.clear()
+	for ha in [0.42, 0.24, 0.10]:
+		var hm := StandardMaterial3D.new()
+		hm.albedo_color = Color(0.92, 0.88, 0.84, float(ha))
+		hm.roughness = 1.0
+		hm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_house_smoke_stage_mats.append(hm)
 
 	_cursor_mat = StandardMaterial3D.new()
 	_cursor_mat.albedo_color = Color(1.0, 0.97, 0.82, 0.85)
@@ -841,6 +858,19 @@ func _apply_season_colors() -> void:
 			var rm := _mat_cache[rkey] as StandardMaterial3D
 			if rm != null:
 				rm.albedo_color = rt
+
+	# Harmonize surrounding valley floor, foothills, and slate mountains with the season
+	var valley_defs := {
+		"valley_floor": [Color("#617c54"), Color("#5c6e54"), Color("#6b6e52"), Color("#86908b")],
+		"distant_hill": [Color("#546d4f"), Color("#4e634b"), Color("#63664b"), Color("#7c8784")],
+		"distant_mtn": [Color("#646c78"), Color("#646c78"), Color("#696b75"), Color("#9aa2ab")],
+		"distant_mtn_far": [Color("#7b818c"), Color("#7b818c"), Color("#7e7f88"), Color("#aeb6bf")],
+	}
+	for vk in valley_defs.keys():
+		if _mat_cache.has(vk):
+			var vm := _mat_cache[vk] as StandardMaterial3D
+			if vm != null:
+				vm.albedo_color = (valley_defs[vk] as Array)[clampi(_current_season, 0, 3)]
 
 	# Subtle winter garlands on park plazas
 	for gnode in _season_garlands:
@@ -1499,6 +1529,17 @@ func _build_diorama_base(city: Dictionary) -> void:
 				break
 
 
+func _rebuild_tram_rail_lookup(city: Dictionary) -> void:
+	_tram_rail_tiles.clear()
+	var routes: Array = city.get("transit_routes", [])
+	for rt in routes:
+		if str((rt as Dictionary).get("kind", "")) != "tram":
+			continue
+		for pt in ((rt as Dictionary).get("path", []) as Array):
+			if pt is Vector2i:
+				_tram_rail_tiles["%d,%d" % [pt.x, pt.y]] = true
+
+
 func _compute_tile_sig(city: Dictionary, x: int, y: int) -> String:
 	var tile: Dictionary = city.grid[y][x]
 	var road_mask: int = 0
@@ -1513,7 +1554,8 @@ func _compute_tile_sig(city: Dictionary, x: int, y: int) -> String:
 				conn_road_mask |= (1 << i)
 		if nb != null and nb.terrain == Constants.TERRAIN.WATER:
 			water_mask |= (1 << i)
-	return "%s|%s|%d|%d|%s|%s|%s|%s|%s|%d|%d|%d|%d|%s" % [
+	var has_tram_rail := _tram_rail_tiles.has("%d,%d" % [x, y])
+	return "%s|%s|%d|%d|%s|%s|%s|%s|%s|%s|%d|%d|%d|%d|%s" % [
 		str(tile.terrain),
 		str(tile.type),
 		int(tile.level),
@@ -1523,6 +1565,7 @@ func _compute_tile_sig(city: Dictionary, x: int, y: int) -> String:
 		"1" if bool(tile.service_overloaded) else "0",
 		"1" if bool(tile.power_overload) else "0",
 		"1" if bool(tile.clinic_overload) else "0",
+		"1" if has_tram_rail else "0",
 		road_mask,
 		conn_road_mask,
 		water_mask,
@@ -1548,6 +1591,7 @@ func _refresh_nav_caches(city: Dictionary) -> void:
 
 
 func sync_city_tiles(city: Dictionary) -> void:
+	_rebuild_tram_rail_lookup(city)
 	var w: int = int(city.width)
 	var h: int = int(city.height)
 	var rebuilt_any := false
@@ -2084,6 +2128,47 @@ func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: 
 		_add_box(root, Vector3(0.42 if tier >= 1 else 0.36, 0.025 if tier == 2 else 0.015, center_w), Vector3(0.65, base_y + 0.068, 0.0), center_mat)
 	if not n and not s and not w and not e:
 		_add_box(root, Vector3(0.32, 0.015, 0.08), Vector3(0.0, base_y + 0.065, 0.0), stripe_mat)
+
+	# Muted zebra crosswalks at 3-way and 4-way intersections (non-bridge)
+	var deg: int = (1 if n else 0) + (1 if e else 0) + (1 if s else 0) + (1 if w else 0)
+	if not is_bridge and deg >= 3:
+		var xwalk_mat := _get_mat("road_crosswalk", Color("#dfd7c3"), 0.72)
+		var bar_span: float = road_w * 0.76
+		var bar_step: float = bar_span / 3.0
+		var cw_off: float = minf(0.84, road_w * 0.5 + 0.12)
+		for ci in range(4):
+			var off_c: float = -bar_span * 0.5 + float(ci) * bar_step
+			if n:
+				_add_box(root, Vector3(0.09, 0.012, 0.22), Vector3(off_c, base_y + 0.066, -cw_off), xwalk_mat)
+			if s:
+				_add_box(root, Vector3(0.09, 0.012, 0.22), Vector3(off_c, base_y + 0.066, cw_off), xwalk_mat)
+			if w:
+				_add_box(root, Vector3(0.22, 0.012, 0.09), Vector3(-cw_off, base_y + 0.066, off_c), xwalk_mat)
+			if e:
+				_add_box(root, Vector3(0.22, 0.012, 0.09), Vector3(cw_off, base_y + 0.066, off_c), xwalk_mat)
+
+	# Subtle inlaid steel tram rail tracks along active tram routes
+	if _tram_rail_tiles.has("%d,%d" % [x, y]):
+		var rail_steel := _get_mat("tram_rail_steel", Color("#6c737c"), 0.45, 0.65)
+		var rail_g: float = 0.16
+		var tn: bool = _tram_rail_tiles.has("%d,%d" % [x, y - 1])
+		var ts: bool = _tram_rail_tiles.has("%d,%d" % [x, y + 1])
+		var tw: bool = _tram_rail_tiles.has("%d,%d" % [x - 1, y])
+		var te: bool = _tram_rail_tiles.has("%d,%d" % [x + 1, y])
+		if tn or ts:
+			var r_start: float = -1.0 if tn else -0.22
+			var r_end: float = 1.0 if ts else 0.22
+			var r_len: float = r_end - r_start
+			var r_mid: float = (r_start + r_end) * 0.5
+			_add_box(root, Vector3(0.036, 0.014, r_len), Vector3(-rail_g, base_y + 0.069, r_mid), rail_steel)
+			_add_box(root, Vector3(0.036, 0.014, r_len), Vector3(rail_g, base_y + 0.069, r_mid), rail_steel)
+		if tw or te:
+			var r_start_x: float = -1.0 if tw else -0.22
+			var r_end_x: float = 1.0 if te else 0.22
+			var r_len_x: float = r_end_x - r_start_x
+			var r_mid_x: float = (r_start_x + r_end_x) * 0.5
+			_add_box(root, Vector3(r_len_x, 0.014, 0.036), Vector3(r_mid_x, base_y + 0.069, -rail_g), rail_steel)
+			_add_box(root, Vector3(r_len_x, 0.014, 0.036), Vector3(r_mid_x, base_y + 0.069, rail_g), rail_steel)
 
 	# Transit stop shelter (bus or tram), placed on a non-road side inside tile bounds
 	var stop_kind: String = str(tile.get("transit_stop", ""))
@@ -2951,25 +3036,33 @@ func update_animations(dt: float, paused: bool, time_sec: float) -> void:
 				node.rotation.z = -(time_sec * float(r.speed) + float(r.phase))
 
 	for s in _smoke_puffs:
-		var node: Node3D = s.node
-		if is_instance_valid(node):
+		var node: MeshInstance3D = s.node as MeshInstance3D
+		if node != null and is_instance_valid(node):
 			var puff: float = fmod(time_sec * 0.55 + float(s.phase), 1.0)
 			var origin: Vector3 = s.origin
 			node.position = origin + Vector3(puff * 0.55, puff * 0.95, -puff * 0.25)
-			var sc: float = (0.7 + puff * 1.4) * (1.0 - puff * 0.35)
-			node.scale = Vector3.ONE * maxf(0.15, sc)
+			var fade_t: float = 1.0 - maxf(0.0, (puff - 0.65) / 0.35) * 0.55
+			var sc: float = (0.7 + puff * 1.35) * fade_t
+			node.scale = Vector3.ONE * maxf(0.10, sc)
+			if not _smoke_stage_mats.is_empty():
+				var st_idx: int = 0 if puff < 0.35 else (1 if puff < 0.72 else 2)
+				node.material_override = _smoke_stage_mats[st_idx]
 
 	var show_house_smoke: bool = (_current_season >= 2 or _evening_factor > 0.35)
 	for hs in _house_smoke_puffs:
-		var hnode: Node3D = hs.node
-		if is_instance_valid(hnode):
+		var hnode: MeshInstance3D = hs.node as MeshInstance3D
+		if hnode != null and is_instance_valid(hnode):
 			hnode.visible = show_house_smoke
 			if show_house_smoke:
 				var hp: float = fmod(time_sec * 0.38 + float(hs.phase), 1.0)
 				var horig: Vector3 = hs.origin
 				hnode.position = horig + Vector3(hp * 0.32, hp * 0.62, -hp * 0.14)
-				var hsc: float = (0.55 + hp * 1.15) * (1.0 - hp * 0.45)
-				hnode.scale = Vector3.ONE * maxf(0.12, hsc)
+				var hfade: float = 1.0 - maxf(0.0, (hp - 0.65) / 0.35) * 0.60
+				var hsc: float = (0.55 + hp * 1.10) * hfade
+				hnode.scale = Vector3.ONE * maxf(0.08, hsc)
+				if not _house_smoke_stage_mats.is_empty():
+					var h_idx: int = 0 if hp < 0.35 else (1 if hp < 0.72 else 2)
+					hnode.material_override = _house_smoke_stage_mats[h_idx]
 
 	for j in _fountain_jets:
 		var node: Node3D = j.node
