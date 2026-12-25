@@ -100,6 +100,7 @@ var _modal_intro: Control
 var _insp_panel: PanelContainer
 var _goal_panel: PanelContainer
 var _top_scroll: ScrollContainer
+var _ov_scroll: ScrollContainer
 var _dock_scroll: ScrollContainer
 var _modal_cards: Array = []
 var _is_compact_layout: bool = false
@@ -295,7 +296,9 @@ func _apply_responsive_layout() -> void:
 		(sb as Button).custom_minimum_size.y = btn_h
 
 	if _dock_scroll != null:
-		_dock_scroll.custom_minimum_size = Vector2(minf(sz.x - 42.0, 1120.0), 82.0 if _is_compact_layout else 64.0)
+		_dock_scroll.custom_minimum_size = Vector2(minf(sz.x - 42.0, 1120.0), 104.0 if _is_compact_layout else 74.0)
+	if _ov_scroll != null:
+		_ov_scroll.custom_minimum_size = Vector2(minf(sz.x - 42.0, 440.0), 46.0 if _is_compact_layout else 34.0)
 	if _goal_panel != null:
 		_goal_panel.custom_minimum_size = Vector2(190.0 if _is_compact_layout else 256.0, 0.0)
 	if _event_log_label != null:
@@ -318,7 +321,7 @@ func _build_top_bar() -> void:
 	bar_panel.offset_left = 10.0
 	bar_panel.offset_top = 8.0
 	bar_panel.offset_right = -10.0
-	bar_panel.offset_bottom = 66.0
+	bar_panel.offset_bottom = 80.0
 	bar_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	bar_panel.add_theme_stylebox_override("panel", _panel_style())
 	_root.add_child(bar_panel)
@@ -411,7 +414,7 @@ func _build_top_bar() -> void:
 
 func _build_left_stack() -> void:
 	var stack := VBoxContainer.new()
-	stack.position = Vector2(10.0, 74.0)
+	stack.position = Vector2(10.0, 86.0)
 	stack.add_theme_constant_override("separation", 6)
 	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(stack)
@@ -424,9 +427,13 @@ func _build_left_stack() -> void:
 	var ov_v := VBoxContainer.new()
 	ov_v.add_theme_constant_override("separation", 4)
 	ov_panel.add_child(ov_v)
+	_ov_scroll = ScrollContainer.new()
+	_ov_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_ov_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	ov_v.add_child(_ov_scroll)
 	var ov_row := HBoxContainer.new()
 	ov_row.add_theme_constant_override("separation", 3)
-	ov_v.add_child(ov_row)
+	_ov_scroll.add_child(ov_row)
 	for odef in OVERLAY_DEFS:
 		var oid: String = str(odef.id)
 		var okey: String = str(odef.key)
@@ -499,7 +506,7 @@ func _build_inspector() -> void:
 	_insp_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	_insp_panel.offset_left = -266.0
 	_insp_panel.offset_right = -10.0
-	_insp_panel.offset_top = 74.0
+	_insp_panel.offset_top = 86.0
 	_insp_panel.custom_minimum_size = Vector2(256.0, 0.0)
 	_insp_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	_insp_panel.add_theme_stylebox_override("panel", _panel_style())
@@ -719,13 +726,15 @@ func _build_modals() -> void:
 	_modal_help = hm.backdrop
 	var hb: VBoxContainer = hm.body
 	var help_text := (
-		"1. Дороги и внешняя связь: дорога обязана быть подключена к региональной дороге у края карты. Через реку строится мост ($60).\n"
+		"1. Дороги и внешняя связь: дорога обязана быть подключена к региональной дороге у края карты («← Внешний мир»). Через реку строится мост ($60).\n"
 		+ "2. Зоны R / C / I: растут только при доступе к подключённой дорожной сети. Следите за спросом и безработицей.\n"
 		+ "3. Службы: ветряк (радиус 5, мощность 240) нужен для роста выше ур. 1; клиника (радиус 4, лимит 300) повышает счастье жилья.\n"
-		+ "4. Цели и события: рост населения открывает статусы (60–1200) и гранты. Каждые ~6 месяцев город ставит вас перед выбором.\n"
-		+ "5. Счастье, смог, трафик: держите заводы подальше от жилья или прикрывайте парками. Слои: T / H / P / V.\n"
-		+ "6. Казна и долг: при уходе в минус начисляются проценты (2%/мес), падает счастье и останавливается рост зон.\n\n"
-		+ "Клавиши: 1–9/X инструменты · Пробел пауза · M +1 мес · T/H/P/V слои · F к городу · G вся карта · ПКМ орбита · WASD/СКМ панорама · Колесо зум."
+		+ "4. Дороги и транспорт: Авеню ($30, проп. 80) и Шоссе ($50, проп. 130) можно тянуть линией поверх улиц (списывается разница). Автобус открывается на «Городке» (360 жит.), трамвай — на «Городе» (700 жит.).\n"
+		+ "5. Цели и события: рост населения открывает статусы (60–1200) и гранты. Каждые ~6 месяцев город ставит вас перед выбором.\n"
+		+ "6. Счастье, смог, трафик: держите заводы подальше от жилья или прикрывайте парками. Слои: T / H / P / V / B.\n"
+		+ "7. Казна и долг: при уходе в минус начисляются проценты (2%/мес), падает счастье и останавливается рост зон.\n"
+		+ "8. Настройки: «Город» — сохранения, цикл дня/заката и качество графики; кнопка «Звук / Тихо» — звук и эмбиент.\n\n"
+		+ "Клавиши (работают в RU/EN раскладке): 1–9/X инструменты · Пробел пауза · M +1 мес · T/H/P/V/B слои · F к городу · G вся карта · ПКМ орбита · WASD/СКМ панорама · Q/E поворот · Колесо зум."
 	)
 	var hl := _label(help_text, 12, TEXT_MAIN)
 	hl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -774,6 +783,13 @@ func _build_modals() -> void:
 func show_story_intro() -> void:
 	if _modal_intro != null:
 		_modal_intro.visible = true
+
+
+func has_open_modal() -> bool:
+	for m in [_modal_budget, _modal_save, _modal_help, _modal_intro, _modal_event]:
+		if m != null and m.visible:
+			return true
+	return false
 
 
 func close_all_modals() -> bool:
@@ -834,6 +850,9 @@ func _format_tile_name(tile: Dictionary) -> String:
 			var t_idx: int = Transit.get_road_tier(tile)
 			return str((Transit.ROAD_TIERS[t_idx] as Dictionary).label)
 		Constants.TILE_TYPE.BRIDGE:
+			var bt_idx: int = Transit.get_road_tier(tile)
+			if bt_idx > 0:
+				return "Мост (%s)" % str((Transit.ROAD_TIERS[bt_idx] as Dictionary).label).to_lower()
 			return "Мост"
 		Constants.TILE_TYPE.RESIDENTIAL:
 			return "Жильё (ур. %d)" % int(tile.level)
@@ -848,6 +867,34 @@ func _format_tile_name(tile: Dictionary) -> String:
 		Constants.TILE_TYPE.CLINIC:
 			return "Клиника ✚"
 	return str(tile.type)
+
+
+func _growth_blocker_text(city: Dictionary, t: Dictionary) -> String:
+	if int(t.level) >= 3:
+		return ""
+	if not bool(t.connected):
+		return "нет связи с миром"
+	if int(city.funds) < 0:
+		return "казна в долге"
+	if int(t.level) >= 1 and not bool(t.powered):
+		return "перегрузка сети" if bool(t.power_overload) else "нужен свет"
+	if int(t.happiness) < 38:
+		return "низкое счастье"
+	var local_dem: int = int(city.demand.industrial)
+	if t.type == Constants.TILE_TYPE.RESIDENTIAL:
+		local_dem = int(city.demand.residential)
+	elif t.type == Constants.TILE_TYPE.COMMERCIAL:
+		local_dem = int(city.demand.commercial)
+	if local_dem <= -10:
+		return "низкий спрос"
+	var max_cong: float = 0.0
+	for d in CityState.DIRS:
+		var nb: Variant = CityState.get_tile(city, int(t.x) + d.x, int(t.y) + d.y)
+		if CityState.is_road_like(nb):
+			max_cong = maxf(max_cong, float(nb.traffic) / float(Transit.get_road_capacity(nb)))
+	if max_cong >= 1.85:
+		return "сильная пробка"
+	return ""
 
 
 func _update_inspector(city: Dictionary, state: Dictionary) -> void:
@@ -871,6 +918,8 @@ func _update_inspector(city: Dictionary, state: Dictionary) -> void:
 	if CityState.is_road_like(t):
 		var cap_r: int = Transit.get_road_capacity(t)
 		var pct: int = int(roundf(float(t.traffic) / float(cap_r) * 100.0))
+		if bool(t.get("outside_connection", false)):
+			lines.append("Внешнее соединение (нельзя снести)")
 		lines.append("Связь с миром: %s" % ("Да" if bool(t.connected) else "НЕТ (тупик)"))
 		lines.append("Загрузка: %d / %d (%d%%)" % [int(t.traffic), cap_r, pct])
 		lines.append("Содержание: $%d/мес" % Transit.get_road_upkeep(t))
@@ -882,11 +931,13 @@ func _update_inspector(city: Dictionary, state: Dictionary) -> void:
 		if t.type == Constants.TILE_TYPE.RESIDENTIAL:
 			lines.append("Жителей: %d" % int(t.population))
 			lines.append("Счастье: %d%%" % int(t.happiness))
-			lines.append("Рост: %s" % ("Макс. уровень" if int(t.level) >= 3 else "%d%%" % int(t.growth)))
+			var gb_r := _growth_blocker_text(city, t)
+			lines.append("Рост: %s" % ("Макс. уровень" if int(t.level) >= 3 else ("%d%%" % int(t.growth) + ("" if gb_r.is_empty() else " (%s)" % gb_r))))
 		elif t.type == Constants.TILE_TYPE.COMMERCIAL or t.type == Constants.TILE_TYPE.INDUSTRIAL:
 			lines.append("Рабочих мест: %d" % int(t.jobs))
 			lines.append("Счастье: %d%%" % int(t.happiness))
-			lines.append("Рост: %s" % ("Макс. уровень" if int(t.level) >= 3 else "%d%%" % int(t.growth)))
+			var gb_ci := _growth_blocker_text(city, t)
+			lines.append("Рост: %s" % ("Макс. уровень" if int(t.level) >= 3 else ("%d%%" % int(t.growth) + ("" if gb_ci.is_empty() else " (%s)" % gb_ci))))
 		elif t.type == Constants.TILE_TYPE.PARK:
 			lines.append("Содержание: $3/мес")
 			lines.append("Эффект: +счастье, −смог")
@@ -1006,7 +1057,7 @@ func refresh(city: Dictionary, state: Dictionary) -> void:
 		tb.button_pressed = (str(t_key) == cur_tool)
 	var tmeta: Dictionary = Constants.TOOL_META.get(cur_tool, {})
 	if not tmeta.is_empty():
-		_tool_hint.text = "%s · ПКМ: орбита · WASD/СКМ: панорама · Колесо: зум · T/H/P/V/B: слои · M: +1 мес" % str(tmeta.get("description", ""))
+		_tool_hint.text = "%s · ПКМ: орбита · WASD/СКМ: панорама · T/H/P/V/B: слои · F/G: вид · Пробел/M: время" % str(tmeta.get("description", ""))
 	elif cur_tool == "avenue":
 		_tool_hint.text = "Авеню ($30, мост $90, пропуск. 80, $2/мес): можно тянуть линией и улучшать улицы."
 	elif cur_tool == "highway":

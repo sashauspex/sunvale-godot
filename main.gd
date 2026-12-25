@@ -304,22 +304,24 @@ func _on_new_starter_requested() -> void:
 
 
 func _process_camera_keys(dt: float) -> void:
+	if hud != null and hud.has_open_modal():
+		return
 	var pan_vec := Vector2.ZERO
-	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP):
 		pan_vec.y += 1.0
-	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+	if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN):
 		pan_vec.y -= 1.0
-	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT):
 		pan_vec.x += 1.0
-	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+	if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT):
 		pan_vec.x -= 1.0
 	if pan_vec.length_squared() > 0.0:
 		renderer.pan_world(pan_vec.normalized(), dt, city)
 
 	var yaw_dir := 0.0
-	if Input.is_key_pressed(KEY_Q):
+	if Input.is_physical_key_pressed(KEY_Q):
 		yaw_dir -= 1.0
-	if Input.is_key_pressed(KEY_E):
+	if Input.is_physical_key_pressed(KEY_E):
 		yaw_dir += 1.0
 	if absf(yaw_dir) > 0.0:
 		renderer.orbit_by(Vector2(yaw_dir * 180.0 * dt, 0.0))
@@ -468,19 +470,25 @@ func _handle_screen_drag(sd: InputEventScreenDrag) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	var modal_open: bool = (hud != null and hud.has_open_modal())
 	if event is InputEventScreenTouch:
-		_handle_screen_touch(event as InputEventScreenTouch)
+		if not modal_open:
+			_handle_screen_touch(event as InputEventScreenTouch)
 		return
 	if event is InputEventScreenDrag:
-		_handle_screen_drag(event as InputEventScreenDrag)
+		if not modal_open:
+			_handle_screen_drag(event as InputEventScreenDrag)
 		return
 
 	if event is InputEventKey and event.pressed and not event.echo:
-		var kc: int = event.keycode
+		var kc: int = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
 		if kc == KEY_ESCAPE:
 			if not hud.close_all_modals():
 				_set_tool(Constants.TOOLS.INSPECT)
-		elif kc >= KEY_1 and kc <= KEY_9:
+			return
+		if modal_open:
+			return
+		if kc >= KEY_1 and kc <= KEY_9:
 			var idx: int = kc - KEY_1
 			if idx < Constants.TOOL_ORDER.size():
 				_set_tool(Constants.TOOL_ORDER[idx])
@@ -510,12 +518,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif kc == KEY_MINUS or kc == KEY_KP_SUBTRACT:
 			renderer.zoom_by(1.16)
 		elif kc == KEY_SPACE:
-			state.paused = not bool(state.paused)
-			_show_status("Пауза" if bool(state.paused) else "Симуляция активна")
+			if Sim.get_pending_event(city) == null:
+				state.paused = not bool(state.paused)
+				_show_status("Пауза" if bool(state.paused) else "Симуляция активна")
 		elif kc == KEY_M:
 			_on_step_month_requested()
 		elif kc == KEY_N:
 			_generate_new_map()
+		return
+
+	if modal_open:
 		return
 
 	if event is InputEventMouseButton:
@@ -661,7 +673,7 @@ func _commit_tiles(coords: Array) -> void:
 	var tool_id := str(state.tool)
 	var is_doze := (tool_id == Constants.TOOLS.BULLDOZE)
 	for pt in coords:
-		var res := Sim.apply_tool(city, pt.x, pt.y, tool_id)
+		var res := Sim.apply_tool(city, pt.x, pt.y, tool_id, false)
 		var act := str(res.get("action", ""))
 		if bool(res.ok) and act != "inspect":
 			built_count += 1
@@ -674,6 +686,7 @@ func _commit_tiles(coords: Array) -> void:
 			last_fail = str(res.get("reason", ""))
 
 	if built_count > 0:
+		Sim.recompute_simulation_fields(city)
 		if audio != null:
 			if is_doze:
 				audio.play_bulldoze()
@@ -684,7 +697,7 @@ func _commit_tiles(coords: Array) -> void:
 		renderer.sync_city_tiles(city)
 		_overlay_dirty = true
 		_refresh_hud()
-	elif not last_fail.is_empty() and coords.size() == 1:
+	elif not last_fail.is_empty():
 		if audio != null:
 			audio.play_error()
 		_show_status(last_fail)
