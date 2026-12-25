@@ -63,6 +63,7 @@ func _ready() -> void:
 	renderer = CityRenderer3D.new()
 	renderer.name = "CityRenderer3D"
 	add_child(renderer)
+	renderer.set_quality_level(2)
 	renderer.rebuild_city(city)
 	renderer.sync_season(city)
 	renderer.focus_starter_city(city)
