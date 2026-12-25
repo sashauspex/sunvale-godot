@@ -2,36 +2,48 @@ name: Deploy Sunvale Godot to Pages
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
   pages: write
   id-token: write
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install Godot 4.8 and templates
+      - name: Install Godot 4.8 headless
         run: |
-          curl -L -o godot.zip https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip
+          curl -fsSL -o godot.zip https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip
           unzip -q godot.zip && chmod +x Godot_v4.8-stable_linux.x86_64
-          curl -L -o templates.tpz https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz
+      - name: Run Godot headless tests
+        run: |
+          set -euo pipefail
+          for t in tests/test_*.gd; do
+            echo "=== Running $t ==="
+            ./Godot_v4.8-stable_linux.x86_64 --headless --path . --script "res://$t"
+          done
+  build:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot 4.8 and Web export templates
+        run: |
+          curl -fsSL -o godot.zip https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip
+          unzip -q godot.zip && chmod +x Godot_v4.8-stable_linux.x86_64
+          curl -fsSL -o templates.tpz https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz
           mkdir -p ~/.local/share/godot/export_templates/4.8.stable
           unzip -q -o templates.tpz -d /tmp/tpz
           cp /tmp/tpz/templates/version.txt ~/.local/share/godot/export_templates/4.8.stable/ || true
           cp /tmp/tpz/templates/web_nothreads_release.zip ~/.local/share/godot/export_templates/4.8.stable/
           cp /tmp/tpz/templates/web_nothreads_debug.zip ~/.local/share/godot/export_templates/4.8.stable/ || true
-      - name: Run Godot headless tests
-        run: |
-          set -euo pipefail
-          for t in tests/test_sim.gd tests/test_mandate.gd tests/test_story.gd tests/test_transit.gd tests/test_living_audio.gd tests/test_ui_smoke.gd; do
-            echo "=== Running $t ==="
-            ./Godot_v4.8-stable_linux.x86_64 --headless --path . --script "res://$t"
-          done
       - name: Export Web
         run: |
           mkdir -p build/web
@@ -42,6 +54,7 @@ jobs:
           path: build/web
   deploy:
     needs: build
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

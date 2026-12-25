@@ -123,6 +123,55 @@ static func apply_tool(city: Dictionary, x: int, y: int, tool: String, recompute
 	return res
 
 
+static func compute_drag_cost(city: Dictionary, coords: Array, tool: String) -> Dictionary:
+	var valid_count: int = 0
+	var total_cost: int = 0
+	var last_reason: String = ""
+	for pt in coords:
+		if not (pt is Vector2i):
+			continue
+		var p: Vector2i = pt
+		var tile_var: Variant = CityState.get_tile(city, p.x, p.y)
+		if tile_var == null:
+			continue
+		var tile: Dictionary = tile_var
+		if tool == "avenue" or tool == "highway":
+			var req_t: int = 1 if tool == "avenue" else 2
+			if tile.type == Constants.TILE_TYPE.EMPTY or (CityState.is_road_like(tile) and Transit.get_road_tier(tile) < req_t):
+				valid_count += 1
+				total_cost += Transit.get_road_build_cost(tile, req_t)
+		elif tool == "bus_stop" or tool == "tram_stop":
+			var sk: String = "bus" if tool == "bus_stop" else "tram"
+			if not Transit.is_stop_unlocked(city, sk):
+				last_reason = "Откроется на статусе %s" % str((Transit.STOP_META[sk] as Dictionary).unlock_title)
+			elif CityState.is_road_like(tile) and bool(tile.connected) and str(tile.get("transit_stop", "")) != sk:
+				valid_count += 1
+				total_cost += int((Transit.STOP_META[sk] as Dictionary).cost)
+		elif tool == Constants.TOOLS.BULLDOZE:
+			var has_stop := not str(tile.get("transit_stop", "")).is_empty()
+			if bool(tile.get("outside_connection", false)) and not has_stop:
+				last_reason = "Внешнее соединение снести нельзя"
+			elif tile.type != Constants.TILE_TYPE.EMPTY or tile.terrain == Constants.TERRAIN.FOREST:
+				valid_count += 1
+				total_cost += int(Constants.TOOL_META[Constants.TOOLS.BULLDOZE].cost)
+		elif tool != Constants.TOOLS.INSPECT:
+			var c_val: int = CityState.get_tool_cost(tile, tool)
+			var ok_geom := false
+			if tool == Constants.TOOLS.ROAD:
+				ok_geom = (not CityState.is_road_like(tile) and tile.type == Constants.TILE_TYPE.EMPTY)
+			else:
+				ok_geom = (tile.terrain != Constants.TERRAIN.WATER and tile.type == Constants.TILE_TYPE.EMPTY)
+			if ok_geom:
+				valid_count += 1
+				total_cost += c_val
+	return {
+		"valid_count": valid_count,
+		"cost": total_cost,
+		"affordable": int(city.funds) >= total_cost,
+		"reason": last_reason,
+	}
+
+
 static func set_tax_rate(city: Dictionary, rate: float) -> void:
 	city.tax_rate = clampi(_js_round(rate), 3, 18)
 	recompute_simulation_fields(city)

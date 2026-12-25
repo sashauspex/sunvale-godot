@@ -88,6 +88,19 @@ func _init() -> void:
 	var b_oc := Sim.apply_tool(ov_city, 0, oc_y, Constants.TOOLS.BULLDOZE)
 	_assert(not bool(b_oc.ok), "outside_connection road protected from bulldoze")
 
+	# 8. Overlapping bus and tram coverage counts riders once at highest fare
+	var dual_city := Sim.create_city(2026, 24, 18, true)
+	(dual_city.completed_milestones as Array).append("town")
+	(dual_city.completed_milestones as Array).append("city")
+	var dy: int = int(dual_city.outside_connection.y)
+	var pop_total: int = int(dual_city.metrics.population)
+	Sim.apply_tool(dual_city, 6, dy, "bus_stop")
+	var rev_bus: int = int(dual_city.budget.transit_revenue)
+	Sim.apply_tool(dual_city, 7, dy, "tram_stop")
+	_assert(int(dual_city.metrics.transit_riders) == pop_total, "overlapping bus+tram counts each resident once")
+	_assert(int(dual_city.budget.transit_revenue) > rev_bus, "tram raises fare from bus rate")
+	_assert(int(dual_city.budget.transit_revenue) == int(floor(float(pop_total) * 1.8 + 0.5)), "overlapping bus+tram bills tram fare once per resident")
+
 	if _failed:
 		quit(1)
 		return
