@@ -28,7 +28,7 @@ jobs:
       - name: Run Godot headless tests
         run: |
           set -euo pipefail
-          for t in tests/test_sim.gd tests/test_mandate.gd tests/test_story.gd tests/test_transit.gd tests/test_living_audio.gd; do
+          for t in tests/test_sim.gd tests/test_mandate.gd tests/test_story.gd tests/test_transit.gd tests/test_living_audio.gd tests/test_ui_smoke.gd; do
             echo "=== Running $t ==="
             ./Godot_v4.8-stable_linux.x86_64 --headless --path . --script "res://$t"
           done
