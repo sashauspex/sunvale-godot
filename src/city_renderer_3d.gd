@@ -130,6 +130,7 @@ var _win_slot_counter: int = 0
 var _headlight_mat: StandardMaterial3D
 var _taillight_mat: StandardMaterial3D
 var _lamp_bulb_mat: StandardMaterial3D
+var _lamp_pool_mat: StandardMaterial3D
 var _smoke_mat: StandardMaterial3D
 var _house_smoke_mat: StandardMaterial3D
 var _cursor_mat: StandardMaterial3D
@@ -371,6 +372,22 @@ func _init_shared_materials() -> void:
 	_lamp_bulb_mat.emission_enabled = true
 	_lamp_bulb_mat.emission = Color("#e8b86a")
 	_lamp_bulb_mat.emission_energy_multiplier = 2.0
+
+	var glow_img := Image.create_empty(64, 64, false, Image.FORMAT_RGBA8)
+	for gy in range(64):
+		for gx in range(64):
+			var dx: float = (float(gx) + 0.5) / 32.0 - 1.0
+			var dy: float = (float(gy) + 0.5) / 32.0 - 1.0
+			var d: float = clampf(sqrt(dx * dx + dy * dy), 0.0, 1.0)
+			var falloff: float = pow(1.0 - d, 2.2)
+			glow_img.set_pixel(gx, gy, Color(1.0, 0.84, 0.56, falloff))
+	_lamp_pool_mat = StandardMaterial3D.new()
+	_lamp_pool_mat.albedo_texture = ImageTexture.create_from_image(glow_img)
+	_lamp_pool_mat.albedo_color = Color(0.95, 0.78, 0.48, 0.22)
+	_lamp_pool_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_lamp_pool_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_lamp_pool_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_lamp_pool_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	_smoke_mat = StandardMaterial3D.new()
 	_smoke_mat.albedo_color = Color(0.95, 0.84, 0.78, 0.65)
@@ -735,6 +752,9 @@ func _apply_day_cycle_visuals() -> void:
 		var l_ramp: float = smoothstep(0.12, 0.58, evening)
 		_lamp_bulb_mat.emission_enabled = l_ramp > 0.05
 		_lamp_bulb_mat.emission_energy_multiplier = lerpf(0.1, 2.45, l_ramp)
+	if _lamp_pool_mat != null:
+		var p_ramp: float = smoothstep(0.22, 0.85, evening)
+		_lamp_pool_mat.albedo_color = Color(0.95, 0.78, 0.48, 0.30 * p_ramp)
 
 
 func sync_season(city: Dictionary) -> void:
@@ -1330,30 +1350,44 @@ func _build_diorama_base(city: Dictionary) -> void:
 		_add_box(diorama_root, Vector3(48.0, 0.10, 2.18), Vector3(-24.0, 0.01, road_z), asphalt)
 		for i in range(21):
 			_add_box(diorama_root, Vector3(1.1, 0.02, 0.14), Vector3(-1.2 - float(i) * 2.2, 0.066, road_z), stripe)
-		# Guardrails along regional road
+		# Guardrails with vertical posts along regional road
 		_add_box(diorama_root, Vector3(46.0, 0.12, 0.08), Vector3(-24.0, 0.18, road_z - 1.18), rail_mat)
 		_add_box(diorama_root, Vector3(46.0, 0.12, 0.08), Vector3(-24.0, 0.18, road_z + 1.18), rail_mat)
+		for gpi in range(12):
+			var gpx: float = -2.0 - float(gpi) * 4.0
+			_add_box(diorama_root, Vector3(0.08, 0.24, 0.08), Vector3(gpx, 0.10, road_z - 1.18), rail_mat)
+			_add_box(diorama_root, Vector3(0.08, 0.24, 0.08), Vector3(gpx, 0.10, road_z + 1.18), rail_mat)
+		# Low stone mileposts framing the western corridor
+		var mile_mat := _get_textured_mat("milepost_stone", Color("#aba395"), "stone", 0.88, 0.0, 1.0, 0.35)
+		for mx in [-3.2, -16.0, -30.0]:
+			_add_box(diorama_root, Vector3(0.18, 0.44, 0.18), Vector3(mx, 0.20, road_z + 1.62), mile_mat)
 		# Distant roadside pines along the highway
 		for pi in range(6):
 			var px: float = -6.0 - float(pi) * 6.8
 			_build_pine_tree(diorama_root, Vector3(px, -0.1, road_z - 2.6 - float(pi % 2) * 0.9), 1.32, pi)
 			_build_pine_tree(diorama_root, Vector3(px - 2.8, -0.1, road_z + 2.6 + float((pi + 1) % 2) * 0.8), 1.24, pi + 2)
-		# Sign post + board at the edge, facing the town
+		# Sign post + timber-framed board + raised label + warm gateway lantern
 		var post_mat := _get_mat("sign_post", Color("#6e6259"), 0.7)
 		var board_mat := _get_mat("sign_board", Color("#2e5e4e"), 0.55)
-		_add_cyl(diorama_root, 0.05, 0.05, 1.7, Vector3(0.55, 0.85, road_z - 1.45), post_mat, 8)
-		_add_box(diorama_root, Vector3(0.08, 0.62, 2.5), Vector3(0.55, 1.72, road_z - 1.45), board_mat)
+		var cap_mat := _get_mat("sign_cap", Color("#c2a878"), 0.6)
+		_add_cyl(diorama_root, 0.05, 0.055, 1.72, Vector3(0.55, 0.86, road_z - 1.45), post_mat, 8)
+		_add_box(diorama_root, Vector3(0.08, 0.58, 2.45), Vector3(0.55, 1.64, road_z - 1.45), board_mat)
+		_add_box(diorama_root, Vector3(0.11, 0.06, 2.55), Vector3(0.55, 1.95, road_z - 1.45), cap_mat)
 		var label := Label3D.new()
 		label.text = "\u2190 Внешний мир"
 		label.font_size = 96
-		label.pixel_size = 0.0042
+		label.pixel_size = 0.0040
 		label.modulate = Color("#f5f1e6")
-		label.outline_size = 8
-		label.outline_modulate = Color(0, 0, 0, 0.55)
+		label.outline_size = 10
+		label.outline_modulate = Color(0.08, 0.12, 0.10, 0.72)
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		label.no_depth_test = true
-		label.position = Vector3(0.55, 1.72, road_z - 1.45)
+		label.position = Vector3(0.55, 2.28, road_z - 1.45)
 		diorama_root.add_child(label)
+		var gw_pole_mat := _get_mat("lamp_pole", Color("#3a3d42"), 0.55, 0.45)
+		_add_cyl(diorama_root, 0.025, 0.035, 1.10, Vector3(-0.35, 0.55, road_z + 1.38), gw_pole_mat, 6)
+		_add_sphere(diorama_root, 0.075, Vector3(-0.35, 1.12, road_z + 1.38), _lamp_bulb_mat)
+		_add_lamp_pool(diorama_root, Vector3(-0.35, 0.07, road_z + 1.38), 1.45)
 
 	# Story start landmarks (Issue #5): caravan camp tent by west road + wooden river pier & settler boat
 	if city.get("story", null) != null:
@@ -1569,6 +1603,18 @@ func _add_prism_roof(parent: Node3D, size: Vector3, pos: Vector3, mat: Material,
 	return mi
 
 
+func _add_lamp_pool(parent: Node3D, pos: Vector3, diameter: float = 1.15) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(diameter, diameter)
+	mi.mesh = pm
+	mi.material_override = _lamp_pool_mat
+	mi.position = pos
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
+
 func _build_tile_node(city: Dictionary, x: int, y: int) -> Node3D:
 	var tile: Dictionary = city.grid[y][x]
 	var root := Node3D.new()
@@ -1718,6 +1764,28 @@ func _build_water_tile(city: Dictionary, root: Node3D, x: int, y: int) -> void:
 				_add_sphere(root, rsc, rpos, rock_mat, Vector3(1.25, 0.72, 1.05))
 				if h_rock % 2 == 0:
 					_add_sphere(root, rsc * 0.65, rpos + Vector3(0.16, -0.02, 0.10), rock_mat, Vector3(1.1, 0.68, 1.15))
+			# Sparse muted reeds & cattails along non-bridge calm banks
+			var wtile: Dictionary = city.grid[y][x]
+			if wtile.type != Constants.TILE_TYPE.BRIDGE and ((h_rock >> 2) % 3 == 0):
+				var reed_mat := _get_foliage_mat("fol_sway_reed", Color("#586e49"))
+				var cattail_mat := _get_mat("reed_cattail", Color("#6a4e37"), 0.88)
+				var r_shift: float = (float((h_rock >> 6) % 10) / 10.0 - 0.5) * 1.15
+				var reed_base: Vector3
+				if i == 0:
+					reed_base = Vector3(r_shift, -0.10, -TILE_SIZE * 0.5 + 0.24)
+				elif i == 1:
+					reed_base = Vector3(TILE_SIZE * 0.5 - 0.24, -0.10, r_shift)
+				elif i == 2:
+					reed_base = Vector3(r_shift, -0.10, TILE_SIZE * 0.5 - 0.24)
+				else:
+					reed_base = Vector3(-TILE_SIZE * 0.5 + 0.24, -0.10, r_shift)
+				for ri in range(3):
+					var off_x: float = (float(ri) - 1.0) * 0.08
+					var rh: float = 0.24 + float((h_rock + ri * 7) % 10) * 0.015
+					var stalk := _add_cyl(root, 0.010, 0.015, rh, reed_base + Vector3(off_x, rh * 0.5, float(ri % 2) * 0.05), reed_mat, 5)
+					stalk.rotation.z = (float(ri) - 1.0) * 0.14
+					if ri == 1:
+						_add_cyl(root, 0.022, 0.022, 0.075, reed_base + Vector3(off_x, rh * 0.86, float(ri % 2) * 0.05), cattail_mat, 6)
 
 
 func _build_pine_tree(root: Node3D, pos: Vector3, scale_f: float, shade_idx: int) -> void:
@@ -1893,6 +1961,7 @@ func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: 
 		var lx: float = off_l if (y % 2 == 0) else -off_l
 		_add_cyl(root, 0.022, 0.03, 0.68, Vector3(lx, base_y + 0.34, lz), pole_mat, 6)
 		_add_sphere(root, 0.055, Vector3(lx, base_y + 0.70, lz), _lamp_bulb_mat)
+		_add_lamp_pool(root, Vector3(lx, base_y + 0.078, lz), 1.15)
 
 	# Bridge wooden post-and-rail balustrades
 	if is_bridge:
@@ -2295,6 +2364,7 @@ func _build_park(root: Node3D, tile: Dictionary) -> void:
 	var pole_mat := _get_mat("lamp_pole", Color("#3a3d42"), 0.55, 0.45)
 	_add_cyl(root, 0.02, 0.028, 0.58, Vector3(0.38, 0.29, -0.32), pole_mat, 6)
 	_add_sphere(root, 0.05, Vector3(0.38, 0.60, -0.32), _lamp_bulb_mat)
+	_add_lamp_pool(root, Vector3(0.38, 0.045, -0.32), 1.05)
 
 	# Two layered pines & two blossoming accent trees framing the plaza
 	_build_tree(root, Vector3(-0.62, 0.0, -0.62), 1.08, true, 0)
