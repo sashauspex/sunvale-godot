@@ -106,7 +106,7 @@ static func create_story_city(
 	return city
 
 
-static func apply_tool(city: Dictionary, x: int, y: int, tool: String) -> Dictionary:
+static func apply_tool(city: Dictionary, x: int, y: int, tool: String, recompute: bool = true) -> Dictionary:
 	var res: Dictionary
 	if tool == "avenue":
 		res = Transit.place_or_upgrade_road(city, x, y, 1)
@@ -118,7 +118,7 @@ static func apply_tool(city: Dictionary, x: int, y: int, tool: String) -> Dictio
 		res = Transit.place_transit_stop(city, x, y, "tram")
 	else:
 		res = CityState.apply_tool(city, x, y, tool)
-	if bool(res.get("ok", false)) and str(res.get("action", "")) != "inspect":
+	if recompute and bool(res.get("ok", false)) and str(res.get("action", "")) != "inspect":
 		recompute_simulation_fields(city)
 	return res
 

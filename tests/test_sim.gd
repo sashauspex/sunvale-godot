@@ -100,6 +100,20 @@ func _init() -> void:
 	Sim.step_simulation(dc, func() -> float: return 0.5)
 	_assert(int(dc.budget.debt_interest) > 0, "debt interest charged")
 
+	# 6. Batched apply_tool(..., false) matches eager per-tile recompute
+	var eager := Sim.create_city(2026, 24, 18, true)
+	var batch := Sim.create_city(2026, 24, 18, true)
+	var cy_b: int = int(eager.outside_connection.y)
+	for x in range(10, 14):
+		CityState.get_tile(eager, x, cy_b).terrain = Constants.TERRAIN.GRASS
+		CityState.get_tile(batch, x, cy_b).terrain = Constants.TERRAIN.GRASS
+		Sim.apply_tool(eager, x, cy_b, Constants.TOOLS.ROAD, true)
+		Sim.apply_tool(batch, x, cy_b, Constants.TOOLS.ROAD, false)
+	Sim.recompute_simulation_fields(batch)
+	_assert(int(batch.metrics.road_count) == int(eager.metrics.road_count), "batch road_count matches eager")
+	_assert(int(batch.budget.net_income) == int(eager.budget.net_income), "batch net_income matches eager")
+	_assert(int(batch.funds) == int(eager.funds), "batch funds matches eager")
+
 	if _failed:
 		quit(1)
 		return
