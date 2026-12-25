@@ -5,8 +5,12 @@ const CityState = preload("res://src/city_state.gd")
 const Sim = preload("res://src/sim.gd")
 
 
+var _failed: bool = false
+
+
 func _assert(cond: bool, msg: String) -> void:
 	if not cond:
+		_failed = true
 		printerr("FAIL: " + msg)
 		quit(1)
 
@@ -98,5 +102,8 @@ func _init() -> void:
 	_assert(int(restored.metrics.population) == int(sc.metrics.population), "population preserved")
 	_assert(int(restored.budget.net_income) == int(sc.budget.net_income), "net_income preserved")
 
+	if _failed:
+		quit(1)
+		return
 	print("ALL STAGE 3+4 MANDATE & SAVE TESTS PASSED")
 	quit(0)

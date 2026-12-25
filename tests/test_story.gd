@@ -6,8 +6,12 @@ const Sim = preload("res://src/sim.gd")
 const Story = preload("res://src/story.gd")
 
 
+var _failed: bool = false
+
+
 func _assert(cond: bool, msg: String) -> void:
 	if not cond:
+		_failed = true
 		printerr("FAIL: " + msg)
 		quit(1)
 
@@ -44,5 +48,8 @@ func _init() -> void:
 	_assert(restored.get("story", null) != null, "story survives save/load")
 	_assert(int((restored.story as Dictionary).get("families_arrived", 0)) == 1, "families count preserved")
 
+	if _failed:
+		quit(1)
+		return
 	print("ALL STORY START TESTS PASSED")
 	quit(0)

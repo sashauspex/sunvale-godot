@@ -25,6 +25,13 @@ jobs:
           cp /tmp/tpz/templates/version.txt ~/.local/share/godot/export_templates/4.8.stable/ || true
           cp /tmp/tpz/templates/web_nothreads_release.zip ~/.local/share/godot/export_templates/4.8.stable/
           cp /tmp/tpz/templates/web_nothreads_debug.zip ~/.local/share/godot/export_templates/4.8.stable/ || true
+      - name: Run Godot headless tests
+        run: |
+          set -euo pipefail
+          for t in tests/test_sim.gd tests/test_mandate.gd tests/test_story.gd tests/test_transit.gd tests/test_living_audio.gd; do
+            echo "=== Running $t ==="
+            ./Godot_v4.8-stable_linux.x86_64 --headless --path . --script "res://$t"
+          done
       - name: Export Web
         run: |
           mkdir -p build/web

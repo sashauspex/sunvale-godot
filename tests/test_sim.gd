@@ -5,8 +5,12 @@ const CityState = preload("res://src/city_state.gd")
 const Sim = preload("res://src/sim.gd")
 
 
+var _failed: bool = false
+
+
 func _assert(cond: bool, msg: String) -> void:
 	if not cond:
+		_failed = true
 		printerr("FAIL: " + msg)
 		quit(1)
 
@@ -96,5 +100,8 @@ func _init() -> void:
 	Sim.step_simulation(dc, func() -> float: return 0.5)
 	_assert(int(dc.budget.debt_interest) > 0, "debt interest charged")
 
+	if _failed:
+		quit(1)
+		return
 	print("ALL STAGE 2 SIM TESTS PASSED")
 	quit(0)
