@@ -115,6 +115,8 @@ var _transit_nodes: Array = []
 var _transit_states: Array = []
 var people: Array = []
 var _people_nodes: Array = []
+var _cached_roads: Array = []
+var _cached_walkways: Array = []
 var _rng := RandomNumberGenerator.new()
 
 # Cached materials
@@ -1298,6 +1300,8 @@ func rebuild_city(city: Dictionary) -> void:
 			c.queue_free()
 	people.clear()
 	_people_nodes.clear()
+	_cached_roads.clear()
+	_cached_walkways.clear()
 
 	if scaffolds_root != null:
 		for c in scaffolds_root.get_children():
@@ -1498,15 +1502,18 @@ func _build_diorama_base(city: Dictionary) -> void:
 func _compute_tile_sig(city: Dictionary, x: int, y: int) -> String:
 	var tile: Dictionary = city.grid[y][x]
 	var road_mask: int = 0
+	var conn_road_mask: int = 0
 	var water_mask: int = 0
 	for i in range(4):
 		var d: Vector2i = CityState.DIRS[i]
 		var nb: Variant = CityState.get_tile(city, x + d.x, y + d.y)
 		if CityState.is_road_like(nb):
 			road_mask |= (1 << i)
+			if bool(nb.connected):
+				conn_road_mask |= (1 << i)
 		if nb != null and nb.terrain == Constants.TERRAIN.WATER:
 			water_mask |= (1 << i)
-	return "%s|%s|%d|%d|%s|%s|%s|%d|%d|%d|%s" % [
+	return "%s|%s|%d|%d|%s|%s|%s|%s|%s|%d|%d|%d|%d|%s" % [
 		str(tile.terrain),
 		str(tile.type),
 		int(tile.level),
@@ -1514,11 +1521,30 @@ func _compute_tile_sig(city: Dictionary, x: int, y: int) -> String:
 		"1" if bool(tile.powered) else "0",
 		"1" if bool(tile.connected) else "0",
 		"1" if bool(tile.service_overloaded) else "0",
+		"1" if bool(tile.power_overload) else "0",
+		"1" if bool(tile.clinic_overload) else "0",
 		road_mask,
+		conn_road_mask,
 		water_mask,
 		int(tile.get("road_tier", 0)),
 		str(tile.get("transit_stop", "")),
 	]
+
+
+func _refresh_nav_caches(city: Dictionary) -> void:
+	_cached_roads.clear()
+	_cached_walkways.clear()
+	var w: int = int(city.width)
+	var h: int = int(city.height)
+	for y in range(h):
+		for x in range(w):
+			var t: Dictionary = city.grid[y][x]
+			if CityState.is_road_like(t):
+				_cached_roads.append(t)
+				if bool(t.connected):
+					_cached_walkways.append(t)
+			elif t.type == Constants.TILE_TYPE.PARK:
+				_cached_walkways.append(t)
 
 
 func sync_city_tiles(city: Dictionary) -> void:
@@ -1546,6 +1572,7 @@ func sync_city_tiles(city: Dictionary) -> void:
 				rebuilt_any = true
 
 	if rebuilt_any:
+		_refresh_nav_caches(city)
 		for si in range(_active_scaffolds.size() - 1, -1, -1):
 			var sc: Dictionary = _active_scaffolds[si]
 			var sx: int = int(sc.get("x", -1))
@@ -1704,6 +1731,37 @@ static func get_road_facing_yaw(city: Dictionary, x: int, y: int) -> float:
 	return fallback_yaw
 
 
+static func get_alert_beacon_spec(tile: Dictionary) -> Dictionary:
+	var t_type: String = str(tile.get("type", Constants.TILE_TYPE.EMPTY))
+	var lvl: int = int(tile.get("level", 0))
+	var is_zone: bool = (
+		t_type == Constants.TILE_TYPE.RESIDENTIAL
+		or t_type == Constants.TILE_TYPE.COMMERCIAL
+		or t_type == Constants.TILE_TYPE.INDUSTRIAL
+	)
+	var is_service: bool = (t_type == Constants.TILE_TYPE.POWER or t_type == Constants.TILE_TYPE.CLINIC)
+	if not is_zone and not is_service:
+		return {}
+
+	var y_pos: float = 1.55
+	if is_zone:
+		y_pos = 0.72 if lvl <= 0 else (1.55 if lvl == 1 else (1.92 if lvl == 2 else 2.42))
+	elif t_type == Constants.TILE_TYPE.POWER:
+		y_pos = 2.58
+	else:
+		y_pos = 1.82
+
+	if not bool(tile.get("connected", false)):
+		return {"key": "alert_disconnected", "color": Color("#c95c50"), "y": y_pos, "reason": "disconnected"}
+	if is_service and bool(tile.get("service_overloaded", false)):
+		return {"key": "alert_service_over", "color": Color("#c94c44"), "y": y_pos, "reason": "service_overloaded"}
+	if is_zone and lvl >= 1 and bool(tile.get("power_overload", false)):
+		return {"key": "alert_brownout", "color": Color("#cf4e42"), "y": y_pos, "reason": "power_overload"}
+	if is_zone and lvl >= 1 and not bool(tile.get("powered", false)):
+		return {"key": "alert_unpowered", "color": Color("#c9a86a"), "y": y_pos, "reason": "unpowered"}
+	return {}
+
+
 func _build_tile_node(city: Dictionary, x: int, y: int) -> Node3D:
 	var tile: Dictionary = city.grid[y][x]
 	var root := Node3D.new()
@@ -1737,14 +1795,11 @@ func _build_tile_node(city: Dictionary, x: int, y: int) -> Node3D:
 	elif tile.terrain == Constants.TERRAIN.FOREST:
 		_build_forest(root, x, y, int(tile.variant))
 
-	# 3. Unpowered / disconnected indicator beacon above active zones
-	if (
-		tile.type == Constants.TILE_TYPE.RESIDENTIAL
-		or tile.type == Constants.TILE_TYPE.COMMERCIAL
-		or tile.type == Constants.TILE_TYPE.INDUSTRIAL
-	) and int(tile.level) >= 1 and not bool(tile.powered):
-		var alert_mat := _get_mat("alert_unpowered", Color("#c9a86a"), 0.3)
-		var alert := _add_box(root, Vector3(0.16, 0.16, 0.16), Vector3(0.0, 1.55, 0.0), alert_mat, deg_to_rad(45.0))
+	# 3. Height-aware indicator beacon for disconnected / brownout / unpowered / overloaded tiles
+	var beacon := get_alert_beacon_spec(tile)
+	if not beacon.is_empty():
+		var alert_mat := _get_mat(str(beacon.key), beacon.color as Color, 0.3)
+		var alert := _add_box(root, Vector3(0.16, 0.16, 0.16), Vector3(0.0, float(beacon.y), 0.0), alert_mat, deg_to_rad(45.0))
 		alert.rotation.x = deg_to_rad(35.0)
 		alert.set_meta("anim_kind", "alert")
 		alert.set_meta("alert_phase", float(x * 3 + y * 5) * 0.4)
@@ -2614,14 +2669,10 @@ func _create_car_node(col: Color) -> Node3D:
 
 
 func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
-	var roads: Array = []
-	var w: int = int(city.width)
-	var h: int = int(city.height)
-	for y in range(h):
-		for x in range(w):
-			var t: Dictionary = city.grid[y][x]
-			if CityState.is_road_like(t):
-				roads.append(t)
+	var roads: Array = _cached_roads
+	if roads.is_empty():
+		_refresh_nav_caches(city)
+		roads = _cached_roads
 
 	if roads.is_empty():
 		cars.clear()
@@ -2675,6 +2726,9 @@ func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
 	for i in range(cars.size()):
 		var car: Dictionary = cars[i]
 		var tile: Variant = CityState.get_tile(city, int(car.x), int(car.y))
+		var is_exiting: bool = bool(car.get("exiting", false))
+		var is_entering_west: bool = (not is_exiting and float(car.progress) < 0.0)
+		var tgt_check: Variant = CityState.get_tile(city, int(car.tx), int(car.ty))
 		if not CityState.is_road_like(tile):
 			var r: Dictionary = roads[_rng.randi_range(0, roads.size() - 1)]
 			car.x = int(r.x)
@@ -2684,8 +2738,12 @@ func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
 			car.progress = 0.0
 			car["exiting"] = false
 			continue
-
-		var is_exiting: bool = bool(car.get("exiting", false))
+		if not is_exiting and not is_entering_west and not CityState.is_road_like(tgt_check):
+			var nbs_fix := _get_road_neighbors(city, int(car.x), int(car.y))
+			var nxt_fix: Dictionary = nbs_fix[_rng.randi_range(0, nbs_fix.size() - 1)] if not nbs_fix.is_empty() else tile
+			car.tx = int(nxt_fix.x)
+			car.ty = int(nxt_fix.y)
+			car.progress = 0.0
 		if not paused:
 			var ratio: float = float(tile.traffic) / float(Transit.get_road_capacity(tile))
 			var slowdown: float = 0.35 if ratio > 0.9 else (0.65 if ratio > 0.55 else 1.0)
@@ -2778,14 +2836,10 @@ func _create_person_node(coat_col: Color) -> Node3D:
 func sync_people(city: Dictionary, dt: float, paused: bool, time_sec: float) -> void:
 	if people_root == null:
 		return
-	var walkways: Array = []
-	var w: int = int(city.width)
-	var h: int = int(city.height)
-	for y in range(h):
-		for x in range(w):
-			var t: Dictionary = city.grid[y][x]
-			if (CityState.is_road_like(t) and bool(t.connected)) or t.type == Constants.TILE_TYPE.PARK:
-				walkways.append(t)
+	var walkways: Array = _cached_walkways
+	if walkways.is_empty():
+		_refresh_nav_caches(city)
+		walkways = _cached_walkways
 
 	var pop: int = int(city.metrics.population)
 	if walkways.is_empty() or pop <= 0:
@@ -2833,6 +2887,13 @@ func sync_people(city: Dictionary, dt: float, paused: bool, time_sec: float) -> 
 			p.ty = int(st.y)
 			p.progress = 0.0
 			continue
+		var tgt_w: Variant = CityState.get_tile(city, int(p.tx), int(p.ty))
+		if tgt_w == null or (not (CityState.is_road_like(tgt_w) and bool(tgt_w.connected)) and tgt_w.type != Constants.TILE_TYPE.PARK):
+			var nbs_w := _get_walk_neighbors(city, int(p.x), int(p.y))
+			var nxt_w: Dictionary = nbs_w[_rng.randi_range(0, nbs_w.size() - 1)] if not nbs_w.is_empty() else tile
+			p.tx = int(nxt_w.x)
+			p.ty = int(nxt_w.y)
+			p.progress = 0.0
 
 		if not paused:
 			p.progress = float(p.progress) + dt * float(p.speed)
