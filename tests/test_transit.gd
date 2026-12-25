@@ -62,6 +62,32 @@ func _init() -> void:
 	_assert(int(r_road.get("road_tier", 0)) == 2, "road_tier preserved in save")
 	_assert(str(r_road.get("transit_stop", "")) == "bus", "transit_stop preserved in save")
 
+	# 4. Route loop path has no duplicate closing endpoint (avoids stalling on stop 0)
+	for rt in (city.get("transit_routes", []) as Array):
+		var rpath: Array = rt.path
+		_assert(rpath.size() >= 2 and rpath[rpath.size() - 1] != rpath[0], "route path loop has no closing duplicate")
+
+	# 5. Overlapping same-kind stops do not multiplicatively stack traffic reduction
+	var ov_city := Sim.create_city(2026, 24, 18, true)
+	(ov_city.completed_milestones as Array).append("town")
+	var oc_y: int = int(ov_city.outside_connection.y)
+	Sim.apply_tool(ov_city, 4, oc_y, "bus_stop")
+	var tr_one: int = int(CityState.get_tile(ov_city, 5, oc_y).traffic)
+	Sim.apply_tool(ov_city, 5, oc_y, "bus_stop")
+	Sim.apply_tool(ov_city, 6, oc_y, "bus_stop")
+	var tr_three: int = int(CityState.get_tile(ov_city, 5, oc_y).traffic)
+	_assert(tr_three == tr_one, "overlapping bus stops do not stack traffic reduction")
+
+	# 6. Bulldozing a road with a transit stop removes only the stop first
+	var b_stop := Sim.apply_tool(ov_city, 5, oc_y, Constants.TOOLS.BULLDOZE)
+	_assert(bool(b_stop.ok) and str(b_stop.get("action", "")) == "bulldoze_stop", "bulldoze removes stop first")
+	_assert(CityState.is_road_like(CityState.get_tile(ov_city, 5, oc_y)), "road stays intact after stop bulldoze")
+	_assert(str(CityState.get_tile(ov_city, 5, oc_y).get("transit_stop", "")) == "", "stop cleared")
+
+	# 7. Outside connection road itself still cannot be bulldozed
+	var b_oc := Sim.apply_tool(ov_city, 0, oc_y, Constants.TOOLS.BULLDOZE)
+	_assert(not bool(b_oc.ok), "outside_connection road protected from bulldoze")
+
 	if _failed:
 		quit(1)
 		return

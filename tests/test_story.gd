@@ -24,6 +24,8 @@ func _init() -> void:
 	_assert(city.get("story", null) != null, "story dict present")
 
 	var cy: int = int(city.outside_connection.y)
+	_assert(CityState.get_tile(city, 0, cy - 1).terrain != Constants.TERRAIN.FOREST, "camp tent tile (0, cy-1) clear of forest")
+	_assert(CityState.get_tile(city, 1, cy - 1).terrain != Constants.TERRAIN.FOREST, "camp tent tile (1, cy-1) clear of forest")
 	for x in range(2, 6):
 		CityState.get_tile(city, x, cy).terrain = Constants.TERRAIN.GRASS
 		Sim.apply_tool(city, x, cy, Constants.TOOLS.ROAD)

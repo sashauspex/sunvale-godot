@@ -164,6 +164,11 @@ static func seed_story_landing(city: Dictionary) -> void:
 	if edge != null:
 		edge.outside_connection = true
 		city.outside_connection = {"x": 0, "y": cy, "dir": "west"}
+	# Clear forest on the camp tent plot by the western entry
+	for dx_camp in [0, 1]:
+		var ct: Variant = get_tile(city, dx_camp, cy - 1)
+		if ct != null and ct.terrain == Constants.TERRAIN.FOREST:
+			ct.terrain = Constants.TERRAIN.GRASS
 	# Clear a gentle meadow around the western landing & center clearing
 	var cx: int = int(floor(float(city.width) * 0.28))
 	for dy in range(-2, 3):
@@ -192,7 +197,8 @@ static func can_place_tool(city: Dictionary, x: int, y: int, tool: String) -> Di
 		return {"ok": true, "reason": "", "cost": 0}
 
 	if tool == Constants.TOOLS.BULLDOZE:
-		if bool(tile.get("outside_connection", false)):
+		var has_stop := not str(tile.get("transit_stop", "")).is_empty()
+		if bool(tile.get("outside_connection", false)) and not has_stop:
 			return {"ok": false, "reason": "Внешнее соединение снести нельзя — город отрежут от мира", "cost": 0}
 		var bcost: int = int(Constants.TOOL_META[Constants.TOOLS.BULLDOZE].cost)
 		if tile.type == Constants.TILE_TYPE.EMPTY and tile.terrain != Constants.TERRAIN.FOREST:
@@ -235,6 +241,10 @@ static func apply_tool(city: Dictionary, x: int, y: int, tool: String) -> Dictio
 	city.funds = int(city.funds) - int(check.cost)
 
 	if tool == Constants.TOOLS.BULLDOZE:
+		if is_road_like(tile) and not str(tile.get("transit_stop", "")).is_empty():
+			tile["transit_stop"] = ""
+			recompute_basic_fields(city)
+			return {"ok": true, "action": "bulldoze_stop", "cost": int(check.cost), "tile": tile}
 		if tile.type != Constants.TILE_TYPE.EMPTY:
 			tile.type = Constants.TILE_TYPE.EMPTY
 			tile.level = 0
