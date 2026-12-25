@@ -139,6 +139,7 @@ var _preview_bad_mat: StandardMaterial3D
 var _radius_mat: StandardMaterial3D
 var _sky_mat: ShaderMaterial
 var _ambient_particles: CPUParticles3D
+var _ambient_particles_mat: StandardMaterial3D
 var _story_boat: Node3D
 var _boat_base_y: float = -0.06
 var _quality_level: int = 2
@@ -755,6 +756,12 @@ func _apply_day_cycle_visuals() -> void:
 	if _lamp_pool_mat != null:
 		var p_ramp: float = smoothstep(0.22, 0.85, evening)
 		_lamp_pool_mat.albedo_color = Color(0.95, 0.78, 0.48, 0.30 * p_ramp)
+	if _headlight_mat != null:
+		var h_ramp: float = smoothstep(0.15, 0.72, evening)
+		_headlight_mat.emission_energy_multiplier = lerpf(0.18, 2.25, h_ramp)
+	if _taillight_mat != null:
+		var t_ramp: float = smoothstep(0.15, 0.72, evening)
+		_taillight_mat.emission_energy_multiplier = lerpf(0.25, 1.65, t_ramp)
 
 
 func sync_season(city: Dictionary) -> void:
@@ -799,6 +806,11 @@ func _apply_season_colors() -> void:
 		elif str(key).begins_with("pine_sway_"):
 			if _current_season == 3:
 				target_c = base_c.lerp(Color("#bcc7cc"), 0.24) # light pine frost
+		elif str(key) == "fol_sway_reed":
+			if _current_season == 2:
+				target_c = base_c.lerp(Color("#8d794a"), 0.55) # dry autumn reed
+			elif _current_season == 3:
+				target_c = base_c.lerp(Color("#8d876f"), 0.62) # pale winter reed
 		if _mat_cache.has(key):
 			var smat := _mat_cache[key] as ShaderMaterial
 			if smat != null:
@@ -833,6 +845,25 @@ func _apply_season_colors() -> void:
 		if is_instance_valid(gnode):
 			(gnode as Node3D).visible = (_current_season == 3)
 
+	# Seasonal drifting air particles: spring blossoms / summer pollen / autumn leaves / winter snow
+	if _ambient_particles != null and _ambient_particles_mat != null:
+		if _current_season == 0:
+			_ambient_particles_mat.albedo_color = Color(0.92, 0.80, 0.80, 0.56)
+			_ambient_particles.gravity = Vector3(0.0, -0.04, 0.0)
+			_ambient_particles.initial_velocity_max = 0.80
+		elif _current_season == 2:
+			_ambient_particles_mat.albedo_color = Color(0.76, 0.55, 0.36, 0.62)
+			_ambient_particles.gravity = Vector3(0.0, -0.14, 0.0)
+			_ambient_particles.initial_velocity_max = 0.95
+		elif _current_season == 3:
+			_ambient_particles_mat.albedo_color = Color(0.88, 0.91, 0.94, 0.68)
+			_ambient_particles.gravity = Vector3(0.0, -0.32, 0.0)
+			_ambient_particles.initial_velocity_max = 0.55
+		else:
+			_ambient_particles_mat.albedo_color = Color(0.95, 0.87, 0.74, 0.52)
+			_ambient_particles.gravity = Vector3(0.0, -0.03, 0.0)
+			_ambient_particles.initial_velocity_max = 0.75
+
 
 func _setup_ambient_particles() -> void:
 	_ambient_particles = CPUParticles3D.new()
@@ -855,11 +886,11 @@ func _setup_ambient_particles() -> void:
 	p_mesh.height = 0.09
 	p_mesh.radial_segments = 4
 	p_mesh.rings = 3
-	var p_mat := StandardMaterial3D.new()
-	p_mat.albedo_color = Color(0.95, 0.87, 0.74, 0.52)
-	p_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	p_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	p_mesh.material = p_mat
+	_ambient_particles_mat = StandardMaterial3D.new()
+	_ambient_particles_mat.albedo_color = Color(0.95, 0.87, 0.74, 0.52)
+	_ambient_particles_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_ambient_particles_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	p_mesh.material = _ambient_particles_mat
 	_ambient_particles.mesh = p_mesh
 	add_child(_ambient_particles)
 
@@ -1071,6 +1102,39 @@ func trigger_milestone_fireworks(city: Dictionary) -> void:
 			"started": false,
 			"time_left": 3.2 + float(bi) * 0.55,
 		})
+
+
+func spawn_build_puff(x: int, y: int, is_bulldoze: bool = false) -> void:
+	if fx_root == null or _quality_level == 0:
+		return
+	var cp := CPUParticles3D.new()
+	cp.one_shot = true
+	cp.explosiveness = 0.88
+	cp.amount = 14
+	cp.lifetime = 0.65
+	cp.position = Vector3((float(x) + 0.5) * TILE_SIZE, 0.22, (float(y) + 0.5) * TILE_SIZE)
+	cp.direction = Vector3(0.0, 1.0, 0.0)
+	cp.spread = 72.0
+	cp.gravity = Vector3(0.0, -1.2, 0.0)
+	cp.initial_velocity_min = 0.65
+	cp.initial_velocity_max = 1.65
+	var pm := SphereMesh.new()
+	pm.radius = 0.11 if is_bulldoze else 0.08
+	pm.height = pm.radius * 2.0
+	pm.radial_segments = 5
+	pm.rings = 3
+	var pmat := _get_mat("puff_doze" if is_bulldoze else "puff_build", Color(0.66, 0.58, 0.50, 0.58) if is_bulldoze else Color(0.84, 0.78, 0.68, 0.52), 0.95)
+	pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pm.material = pmat
+	cp.mesh = pm
+	cp.emitting = false
+	fx_root.add_child(cp)
+	_firework_bursts.append({
+		"node": cp,
+		"delay": 0.0,
+		"started": false,
+		"time_left": 1.15,
+	})
 
 
 func set_quality_level(level: int) -> void:
@@ -2832,6 +2896,7 @@ func update_animations(dt: float, paused: bool, time_sec: float) -> void:
 			bnode.position = bpos
 			bnode.rotation.y = atan2(p1.x - p0.x, p1.z - p0.z)
 			bnode.rotation.z = sin(time_sec * 1.7 + float(rb.phase)) * 0.045
+			bnode.rotation.x = cos(time_sec * 1.3 + float(rb.phase)) * 0.025
 
 	# Flocking soaring birds with wing flapping
 	for bd in _birds:
