@@ -26,6 +26,7 @@ func _init() -> void:
 	_assert(audio._sfx_bulldoze != null and audio._sfx_bulldoze.data.size() > 0, "bulldoze SFX generated")
 	_assert(audio._sfx_error != null and audio._sfx_error.data.size() > 0, "error SFX generated")
 	_assert(audio._sfx_milestone != null and audio._sfx_milestone.data.size() > 0, "milestone SFX generated")
+	_assert(audio._sfx_upgrade != null and audio._sfx_upgrade.data.size() > 0, "upgrade SFX generated")
 	_assert(birds_wav != null and birds_wav.loop_mode == AudioStreamWAV.LOOP_FORWARD, "birds ambience loops")
 	_assert(crickets_wav != null and crickets_wav.loop_mode == AudioStreamWAV.LOOP_FORWARD, "crickets ambience loops")
 	_assert(hum_wav != null and hum_wav.loop_mode == AudioStreamWAV.LOOP_FORWARD, "city hum loops")

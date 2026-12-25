@@ -655,19 +655,30 @@ func _commit_tiles(coords: Array) -> void:
 	if coords.is_empty():
 		return
 	var built_count := 0
+	var upgraded_any := false
+	var puff_count := 0
 	var last_fail := ""
 	var tool_id := str(state.tool)
+	var is_doze := (tool_id == Constants.TOOLS.BULLDOZE)
 	for pt in coords:
 		var res := Sim.apply_tool(city, pt.x, pt.y, tool_id)
-		if bool(res.ok) and str(res.get("action", "")) != "inspect":
+		var act := str(res.get("action", ""))
+		if bool(res.ok) and act != "inspect":
 			built_count += 1
+			if act == "upgrade_road" or act == "build_stop":
+				upgraded_any = true
+			if puff_count < 8:
+				renderer.spawn_build_puff(pt.x, pt.y, is_doze or act == "bulldoze_stop")
+				puff_count += 1
 		elif not bool(res.ok):
 			last_fail = str(res.get("reason", ""))
 
 	if built_count > 0:
 		if audio != null:
-			if tool_id == Constants.TOOLS.BULLDOZE:
+			if is_doze:
 				audio.play_bulldoze()
+			elif upgraded_any:
+				audio.play_upgrade()
 			else:
 				audio.play_build()
 		renderer.sync_city_tiles(city)

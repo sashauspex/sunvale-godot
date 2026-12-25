@@ -12,6 +12,7 @@ var _sfx_build: AudioStreamWAV
 var _sfx_bulldoze: AudioStreamWAV
 var _sfx_error: AudioStreamWAV
 var _sfx_milestone: AudioStreamWAV
+var _sfx_upgrade: AudioStreamWAV
 var _sfx_click: AudioStreamWAV
 
 var _sfx_players: Array = []
@@ -104,6 +105,15 @@ func _build_sfx_streams() -> void:
 	_mix_tone(ms_buf, 0.18, 587.0, 0.35, "triangle", 0.15)
 	_mix_tone(ms_buf, 0.27, 784.0, 0.38, "sine", 0.14)
 	_sfx_milestone = _make_wav(ms_buf)
+
+	# Subtle ascending chime for road upgrades & transit stops
+	var upg_buf := PackedFloat32Array()
+	upg_buf.resize(int(0.24 * float(MIX_RATE)))
+	upg_buf.fill(0.0)
+	_mix_tone(upg_buf, 0.00, 523.0, 0.08, "triangle", 0.16)
+	_mix_tone(upg_buf, 0.055, 659.0, 0.09, "triangle", 0.15)
+	_mix_tone(upg_buf, 0.11, 784.0, 0.12, "sine", 0.14)
+	_sfx_upgrade = _make_wav(upg_buf)
 
 	# Subtle UI click
 	var clk_buf := PackedFloat32Array()
@@ -253,6 +263,10 @@ func play_error() -> void:
 
 func play_milestone() -> void:
 	_play_sfx(_sfx_milestone, -1.5)
+
+
+func play_upgrade() -> void:
+	_play_sfx(_sfx_upgrade, -3.0)
 
 
 func play_click() -> void:
