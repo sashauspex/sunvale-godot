@@ -119,6 +119,9 @@ func _init() -> void:
 	_assert(not bool(loaded_cfg.sound_enabled), "loaded sound_enabled == false")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_cfg))
 
+	# 6. Display stretch aspect must expand so mobile screens trigger compact HUD
+	_assert(str(ProjectSettings.get_setting("display/window/stretch/aspect", "")) == "expand", "stretch aspect is expand for mobile")
+
 	hud.free()
 
 	if _failed:
