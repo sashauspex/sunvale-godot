@@ -143,6 +143,19 @@ func _init() -> void:
 	rend._refresh_nav_caches(nav_city)
 	_assert(rend._cached_roads.size() > rend._cached_connected_roads.size(), "isolated road excluded from _cached_connected_roads")
 
+	# 6. Story camp & pier landmarks auto-hide when built over
+	var st_city := Sim.create_story_city(2026)
+	var scy: int = int(st_city.outside_connection.y)
+	_assert(not CityRenderer3D.should_hide_story_camp(st_city, scy), "story camp visible on empty tiles")
+	CityState.get_tile(st_city, 1, scy - 1).type = Constants.TILE_TYPE.RESIDENTIAL
+	_assert(CityRenderer3D.should_hide_story_camp(st_city, scy), "story camp hides when (1, cy-1) is built")
+	var pier_pt := Vector2i(14, mini(17, scy + 1))
+	CityState.get_tile(st_city, pier_pt.x, pier_pt.y).terrain = Constants.TERRAIN.WATER
+	CityState.get_tile(st_city, pier_pt.x, pier_pt.y).type = Constants.TILE_TYPE.EMPTY
+	_assert(not CityRenderer3D.should_hide_story_pier(st_city, pier_pt), "story pier visible over clear river")
+	CityState.get_tile(st_city, pier_pt.x, pier_pt.y).type = Constants.TILE_TYPE.BRIDGE
+	_assert(CityRenderer3D.should_hide_story_pier(st_city, pier_pt), "story pier hides when bridge placed on pier tile")
+
 	rend.free()
 
 	if _failed:

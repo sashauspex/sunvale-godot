@@ -150,6 +150,10 @@ var _sky_mat: ShaderMaterial
 var _ambient_particles: CPUParticles3D
 var _ambient_particles_mat: StandardMaterial3D
 var _story_boat: Node3D
+var _story_camp_group: Node3D
+var _story_camp_cy: int = -1
+var _story_pier_group: Node3D
+var _story_pier_tile: Vector2i = Vector2i(-1, -1)
 var _boat_base_y: float = -0.06
 var _quality_level: int = 2
 var _max_people_cap: int = 72
@@ -1383,6 +1387,10 @@ func rebuild_city(city: Dictionary) -> void:
 	_campfire_smoke.clear()
 	_season_garlands.clear()
 	_story_boat = null
+	_story_camp_group = null
+	_story_camp_cy = -1
+	_story_pier_group = null
+	_story_pier_tile = Vector2i(-1, -1)
 
 	_build_diorama_base(city)
 	_build_river_boats(city)
@@ -1535,18 +1543,23 @@ func _build_diorama_base(city: Dictionary) -> void:
 		# Small settler supply tent near the road entry (tile cleared in seed_story_landing)
 		var cy: int = int(floor(float(city.height) * 0.5))
 		var tent_z: float = (float(cy) - 0.5) * TILE_SIZE + 0.3
-		_add_prism_roof(diorama_root, Vector3(0.85, 0.52, 1.05), Vector3(1.5, 0.26, tent_z), canvas_mat, deg_to_rad(18.0))
-		_add_box(diorama_root, Vector3(0.32, 0.20, 0.24), Vector3(2.3, 0.10, tent_z + 0.25), wood_mat)
+		var camp_grp := Node3D.new()
+		camp_grp.name = "StoryCampGroup"
+		diorama_root.add_child(camp_grp)
+		_story_camp_group = camp_grp
+		_story_camp_cy = cy
+		_add_prism_roof(camp_grp, Vector3(0.85, 0.52, 1.05), Vector3(1.5, 0.26, tent_z), canvas_mat, deg_to_rad(18.0))
+		_add_box(camp_grp, Vector3(0.32, 0.20, 0.24), Vector3(2.3, 0.10, tent_z + 0.25), wood_mat)
 
 		# Cozy campfire ring + flickering amber flame + gentle smoke wisps
 		var fire_pos := Vector3(2.05, 0.0, tent_z - 0.55)
 		var stone_f_mat := _get_textured_mat("camp_stone", Color("#7c7870"), "stone", 0.90, 0.0, 1.0, 0.4)
 		for fi in range(6):
 			var fa: float = float(fi) * TAU / 6.0
-			_add_sphere(diorama_root, 0.055, fire_pos + Vector3(cos(fa) * 0.16, 0.03, sin(fa) * 0.16), stone_f_mat, Vector3(1.1, 0.7, 1.0))
-		var log_a := _add_box(diorama_root, Vector3(0.28, 0.045, 0.045), fire_pos + Vector3(0.0, 0.035, 0.0), wood_mat, deg_to_rad(28.0))
+			_add_sphere(camp_grp, 0.055, fire_pos + Vector3(cos(fa) * 0.16, 0.03, sin(fa) * 0.16), stone_f_mat, Vector3(1.1, 0.7, 1.0))
+		var log_a := _add_box(camp_grp, Vector3(0.28, 0.045, 0.045), fire_pos + Vector3(0.0, 0.035, 0.0), wood_mat, deg_to_rad(28.0))
 		log_a.rotation.z = deg_to_rad(6.0)
-		_add_box(diorama_root, Vector3(0.28, 0.045, 0.045), fire_pos + Vector3(0.0, 0.035, 0.0), wood_mat, deg_to_rad(-34.0))
+		_add_box(camp_grp, Vector3(0.28, 0.045, 0.045), fire_pos + Vector3(0.0, 0.035, 0.0), wood_mat, deg_to_rad(-34.0))
 		var flame_mat: StandardMaterial3D
 		if _mat_cache.has("campfire_flame"):
 			flame_mat = _mat_cache["campfire_flame"]
@@ -1558,11 +1571,11 @@ func _build_diorama_base(city: Dictionary) -> void:
 			flame_mat.emission_energy_multiplier = 2.0
 			flame_mat.roughness = 0.5
 			_mat_cache["campfire_flame"] = flame_mat
-		var flame := _add_cyl(diorama_root, 0.015, 0.085, 0.22, fire_pos + Vector3(0.0, 0.12, 0.0), flame_mat, 6)
+		var flame := _add_cyl(camp_grp, 0.015, 0.085, 0.22, fire_pos + Vector3(0.0, 0.12, 0.0), flame_mat, 6)
 		_campfire_flames.append({"node": flame, "base_y": 0.12, "phase": 0.0})
-		_add_lamp_pool(diorama_root, fire_pos + Vector3(0.0, 0.025, 0.0), 1.35)
+		_add_lamp_pool(camp_grp, fire_pos + Vector3(0.0, 0.025, 0.0), 1.35)
 		for ci in range(2):
-			var cpuff := _add_sphere(diorama_root, 0.055, fire_pos + Vector3(0.0, 0.30, 0.0), _house_smoke_mat)
+			var cpuff := _add_sphere(camp_grp, 0.055, fire_pos + Vector3(0.0, 0.30, 0.0), _house_smoke_mat)
 			_campfire_smoke.append({"node": cpuff, "origin": fire_pos + Vector3(0.0, 0.30, 0.0), "phase": float(ci) * 0.5})
 
 		# Place wooden pier + bobbing settler boat one tile south of main road row cy
@@ -1571,23 +1584,28 @@ func _build_diorama_base(city: Dictionary) -> void:
 		for x in range(int(city.width)):
 			var rt: Dictionary = city.grid[pier_row][x]
 			if rt.terrain == Constants.TERRAIN.WATER:
+				var pier_grp := Node3D.new()
+				pier_grp.name = "StoryPierGroup"
+				diorama_root.add_child(pier_grp)
+				_story_pier_group = pier_grp
+				_story_pier_tile = Vector2i(x, pier_row)
 				var bx: float = (float(x) + 0.5) * TILE_SIZE
 				var bz: float = (float(pier_row) + 0.5) * TILE_SIZE
 				# Wooden pier extending from west bank into water
-				_add_box(diorama_root, Vector3(1.2, 0.08, 0.65), Vector3(bx - 0.7, 0.06, bz), wood_mat)
-				_add_cyl(diorama_root, 0.05, 0.05, 0.42, Vector3(bx - 1.1, -0.10, bz - 0.25), wood_mat, 6)
-				_add_cyl(diorama_root, 0.05, 0.05, 0.42, Vector3(bx - 1.1, -0.10, bz + 0.25), wood_mat, 6)
-				_add_cyl(diorama_root, 0.05, 0.05, 0.42, Vector3(bx - 0.2, -0.10, bz - 0.25), wood_mat, 6)
-				_add_cyl(diorama_root, 0.05, 0.05, 0.42, Vector3(bx - 0.2, -0.10, bz + 0.25), wood_mat, 6)
+				_add_box(pier_grp, Vector3(1.2, 0.08, 0.65), Vector3(bx - 0.7, 0.06, bz), wood_mat)
+				_add_cyl(pier_grp, 0.05, 0.05, 0.42, Vector3(bx - 1.1, -0.10, bz - 0.25), wood_mat, 6)
+				_add_cyl(pier_grp, 0.05, 0.05, 0.42, Vector3(bx - 1.1, -0.10, bz + 0.25), wood_mat, 6)
+				_add_cyl(pier_grp, 0.05, 0.05, 0.42, Vector3(bx - 0.2, -0.10, bz - 0.25), wood_mat, 6)
+				_add_cyl(pier_grp, 0.05, 0.05, 0.42, Vector3(bx - 0.2, -0.10, bz + 0.25), wood_mat, 6)
 				# Mooring lantern post on the end of the pier
 				var p_pole_mat := _get_mat("lamp_pole", Color("#3a3d42"), 0.55, 0.45)
-				_add_cyl(diorama_root, 0.022, 0.028, 0.58, Vector3(bx - 0.20, 0.37, bz + 0.25), p_pole_mat, 6)
-				_add_sphere(diorama_root, 0.055, Vector3(bx - 0.20, 0.68, bz + 0.25), _lamp_bulb_mat)
-				_add_lamp_pool(diorama_root, Vector3(bx - 0.20, 0.105, bz + 0.25), 0.95)
+				_add_cyl(pier_grp, 0.022, 0.028, 0.58, Vector3(bx - 0.20, 0.37, bz + 0.25), p_pole_mat, 6)
+				_add_sphere(pier_grp, 0.055, Vector3(bx - 0.20, 0.68, bz + 0.25), _lamp_bulb_mat)
+				_add_lamp_pool(pier_grp, Vector3(bx - 0.20, 0.105, bz + 0.25), 0.95)
 				# Settler boat bobbing next to the pier
 				var boat := Node3D.new()
 				boat.position = Vector3(bx + 0.35, -0.06, bz)
-				diorama_root.add_child(boat)
+				pier_grp.add_child(boat)
 				_add_box(boat, Vector3(0.46, 0.14, 1.02), Vector3(0.0, 0.0, 0.0), hull_mat)
 				_add_cyl(boat, 0.02, 0.025, 0.72, Vector3(0.0, 0.38, 0.0), wood_mat, 6)
 				_add_box(boat, Vector3(0.03, 0.44, 0.38), Vector3(0.06, 0.46, -0.06), sail_mat, deg_to_rad(15.0))
@@ -1684,20 +1702,45 @@ func sync_city_tiles(city: Dictionary) -> void:
 				_tile_nodes[y][x] = node
 				rebuilt_any = true
 
-	if rebuilt_any:
-		_refresh_nav_caches(city)
-		for si in range(_active_scaffolds.size() - 1, -1, -1):
-			var sc: Dictionary = _active_scaffolds[si]
-			var sx: int = int(sc.get("x", -1))
-			var sy: int = int(sc.get("y", -1))
-			var st: Variant = CityState.get_tile(city, sx, sy)
-			var still_zone: bool = st != null and st.type in [Constants.TILE_TYPE.RESIDENTIAL, Constants.TILE_TYPE.COMMERCIAL, Constants.TILE_TYPE.INDUSTRIAL] and int(st.level) >= 1
-			if not still_zone:
-				var snode: Node3D = sc.node
-				if is_instance_valid(snode):
-					snode.queue_free()
-				_active_scaffolds.remove_at(si)
-		_refresh_animated_refs()
+	if rebuilt_any or not _initial_sync_done:
+		if _story_camp_group != null and is_instance_valid(_story_camp_group):
+			_story_camp_group.visible = not should_hide_story_camp(city, _story_camp_cy)
+		if _story_pier_group != null and is_instance_valid(_story_pier_group):
+			_story_pier_group.visible = not should_hide_story_pier(city, _story_pier_tile)
+		if rebuilt_any:
+			_refresh_nav_caches(city)
+			for si in range(_active_scaffolds.size() - 1, -1, -1):
+				var sc: Dictionary = _active_scaffolds[si]
+				var sx: int = int(sc.get("x", -1))
+				var sy: int = int(sc.get("y", -1))
+				var st: Variant = CityState.get_tile(city, sx, sy)
+				var still_zone: bool = st != null and st.type in [Constants.TILE_TYPE.RESIDENTIAL, Constants.TILE_TYPE.COMMERCIAL, Constants.TILE_TYPE.INDUSTRIAL] and int(st.level) >= 1
+				if not still_zone:
+					var snode: Node3D = sc.node
+					if is_instance_valid(snode):
+						snode.queue_free()
+					_active_scaffolds.remove_at(si)
+			_refresh_animated_refs()
+
+
+static func should_hide_story_camp(city: Dictionary, cy: int) -> bool:
+	if cy <= 0:
+		return false
+	for cx in [0, 1]:
+		var t: Variant = CityState.get_tile(city, cx, cy - 1)
+		if t != null and str(t.type) != Constants.TILE_TYPE.EMPTY:
+			return true
+	return false
+
+
+static func should_hide_story_pier(city: Dictionary, pier_tile: Vector2i) -> bool:
+	if pier_tile.x < 0 or pier_tile.y < 0:
+		return false
+	for dx in [0, 1]:
+		var t: Variant = CityState.get_tile(city, pier_tile.x + dx, pier_tile.y)
+		if CityState.is_road_like(t):
+			return true
+	return false
 
 
 func _refresh_animated_refs() -> void:
