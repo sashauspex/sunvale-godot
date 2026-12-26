@@ -109,6 +109,22 @@ func _init() -> void:
 	var sig4 := rend._compute_tile_sig(city, 5, 8)
 	_assert(sig4 != sig3, "sig changes on tram rail membership")
 
+	# 4. Crosswalk & stop shelter clearances and tram lane alignment
+	for t_lvl in [0, 1, 2]:
+		var rw_half: float = (1.06 if t_lvl == 0 else (1.38 if t_lvl == 1 else 1.66)) * 0.5
+		var cw: Dictionary = CityRenderer3D.get_crosswalk_layout(t_lvl)
+		var cw_in: float = float(cw.offset) - float(cw.bar_len) * 0.5
+		var cw_out: float = float(cw.offset) + float(cw.bar_len) * 0.5
+		_assert(cw_in >= rw_half - 0.005, "crosswalk tier %d clears crossing asphalt" % t_lvl)
+		_assert(cw_out <= 1.0, "crosswalk tier %d stays within tile bounds" % t_lvl)
+		var sl: Dictionary = CityRenderer3D.get_stop_shelter_layout(t_lvl)
+		var sh_in: float = float(sl.offset) - float(sl.depth) * 0.5
+		var sh_out: float = float(sl.offset) + float(sl.depth) * 0.5
+		_assert(sh_in >= rw_half - 0.005, "shelter tier %d clears road asphalt" % t_lvl)
+		_assert(sh_out <= 1.0, "shelter tier %d stays within tile bounds" % t_lvl)
+	_assert(is_equal_approx(CityRenderer3D.get_transit_lane_offset("tram"), 0.0), "tram centered on steel rails")
+	_assert(CityRenderer3D.get_transit_lane_offset("bus") > 0.2, "bus uses right-hand lane")
+
 	rend.free()
 
 	if _failed:
