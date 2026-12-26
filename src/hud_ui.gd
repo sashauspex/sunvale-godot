@@ -224,6 +224,7 @@ func _make_modal_backdrop(title_str: String, width_px: float = 460.0, show_close
 
 	var center := CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_PASS
 	backdrop.add_child(center)
 
 	var card := PanelContainer.new()
@@ -244,8 +245,21 @@ func _make_modal_backdrop(title_str: String, width_px: float = 460.0, show_close
 
 	if show_close:
 		var close_btn := _btn("×", 14, false, "Закрыть")
-		close_btn.pressed.connect(func() -> void: backdrop.visible = false)
+		close_btn.pressed.connect(func() -> void:
+			backdrop.visible = false
+			if backdrop == _modal_intro:
+				intro_dismissed.emit()
+		)
 		head.add_child(close_btn)
+		backdrop.gui_input.connect(func(ev: InputEvent) -> void:
+			if ev is InputEventMouseButton:
+				var mb := ev as InputEventMouseButton
+				if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+					if not card.get_global_rect().has_point(mb.global_position):
+						backdrop.visible = false
+						if backdrop == _modal_intro:
+							intro_dismissed.emit()
+		)
 
 	return {"backdrop": backdrop, "heading": heading, "body": vbox}
 
@@ -400,11 +414,11 @@ func _build_top_bar() -> void:
 	spd_box.add_child(btn_step)
 
 	var btn_budget := _btn("Бюджет", 11, false, "Налоги и бюджет")
-	btn_budget.pressed.connect(func() -> void: _modal_budget.visible = true)
+	btn_budget.pressed.connect(func() -> void: open_modal(_modal_budget))
 	hbox.add_child(btn_budget)
 
 	var btn_city := _btn("Город", 11, false, "Сохранить, загрузить, новая карта")
-	btn_city.pressed.connect(func() -> void: _modal_save.visible = true)
+	btn_city.pressed.connect(func() -> void: open_modal(_modal_save))
 	hbox.add_child(btn_city)
 
 	_btn_sound = _btn("Звук", 11, true, "Включить или выключить звук и эмбиент")
@@ -416,7 +430,7 @@ func _build_top_bar() -> void:
 	hbox.add_child(_btn_sound)
 
 	var btn_help := _btn("?", 12, false, "Руководство мэра")
-	btn_help.pressed.connect(func() -> void: _modal_help.visible = true)
+	btn_help.pressed.connect(func() -> void: open_modal(_modal_help))
 	hbox.add_child(btn_help)
 
 
@@ -808,9 +822,20 @@ func _build_modals() -> void:
 	i_btns.add_child(b_skip)
 
 
+func open_modal(target: Control) -> void:
+	if target == null:
+		return
+	if _modal_event != null and _modal_event.visible:
+		return
+	for m in [_modal_budget, _modal_save, _modal_help, _modal_intro]:
+		if m != null and m != target and m.visible:
+			m.visible = false
+	target.visible = true
+
+
 func show_story_intro() -> void:
 	if _modal_intro != null:
-		_modal_intro.visible = true
+		open_modal(_modal_intro)
 
 
 func has_open_modal() -> bool:
@@ -962,6 +987,19 @@ func _growth_blocker_text(city: Dictionary, t: Dictionary) -> String:
 	return ""
 
 
+static func format_road_upgrade_hint(tile: Dictionary) -> String:
+	if not CityState.is_road_like(tile):
+		return ""
+	var cur_t: int = Transit.get_road_tier(tile)
+	if cur_t >= 2:
+		return "Макс. класс дороги"
+	var parts: Array = []
+	if cur_t < 1:
+		parts.append("Авеню +$%d" % Transit.get_road_build_cost(tile, 1))
+	parts.append("Шоссе +$%d" % Transit.get_road_build_cost(tile, 2))
+	return "Улучшить: " + " / ".join(parts)
+
+
 func _update_inspector(city: Dictionary, state: Dictionary) -> void:
 	var target_var: Variant = state.selected_tile if state.selected_tile != null else state.hover_tile
 	if _insp_panel != null:
@@ -988,6 +1026,9 @@ func _update_inspector(city: Dictionary, state: Dictionary) -> void:
 		lines.append("Связь с миром: %s" % ("Да" if bool(t.connected) else "НЕТ (тупик)"))
 		lines.append("Загрузка: %d / %d (%d%%)" % [int(t.traffic), cap_r, pct])
 		lines.append("Содержание: $%d/мес" % Transit.get_road_upkeep(t))
+		var upg_hint := format_road_upgrade_hint(t)
+		if not upg_hint.is_empty():
+			lines.append(upg_hint)
 		var sk: String = str(t.get("transit_stop", ""))
 		if not sk.is_empty():
 			lines.append("Остановка: %s" % ("Автобус" if sk == "bus" else "Трамвай"))
@@ -1035,7 +1076,12 @@ func refresh(city: Dictionary, state: Dictionary) -> void:
 	var budget: Dictionary = city.budget
 	var demand: Dictionary = city.demand
 
-	_cal_label.text = Sim.format_calendar(int(city.tick))
+	var cal_txt := Sim.format_calendar(int(city.tick))
+	if Sim.get_pending_event(city) != null:
+		cal_txt += " · Событие"
+	elif bool(state.get("paused", false)):
+		cal_txt += " · Пауза"
+	_cal_label.text = cal_txt
 	_pop_val.text = "%d" % int(metrics.population)
 	_pop_sub.text = "%d раб. мест" % int(metrics.total_jobs)
 
@@ -1198,7 +1244,7 @@ func refresh(city: Dictionary, state: Dictionary) -> void:
 			var hist: Array = city.get("history", [])
 			_history_chart.set_history(hist)
 			if _hist_caption_label != null:
-				_hist_caption_label.text = "Население (зел.) · Казна (зол.)" if hist.size() >= 2 else "Накопится со 2-го месяца"
+				_hist_caption_label.text = "Насел. (зел.) · Казна (зол.) · Счастье (терр.)" if hist.size() >= 2 else "Накопится со 2-го месяца"
 
 	_update_inspector(city, state)
 	_sync_event_modal(city)

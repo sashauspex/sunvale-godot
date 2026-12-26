@@ -50,14 +50,18 @@ func _draw() -> void:
 
 	var pop_pts := PackedVector2Array()
 	var funds_pts := PackedVector2Array()
+	var happy_pts := PackedVector2Array()
 	for i in range(n):
 		var d2: Dictionary = _history[i]
 		var px: float = pad_x + inner_w * (float(i) / float(n - 1))
 		var norm_p: float = (float(d2.get("population", 0)) - min_pop) / pop_span
 		var norm_f: float = (float(d2.get("funds", 0)) - min_funds) / funds_span
+		var norm_h: float = clampf(float(d2.get("happiness", 70)) / 100.0, 0.0, 1.0)
 		pop_pts.append(Vector2(px, pad_y + inner_h * (1.0 - norm_p)))
 		funds_pts.append(Vector2(px, pad_y + inner_h * (1.0 - norm_f)))
+		happy_pts.append(Vector2(px, pad_y + inner_h * (1.0 - norm_h)))
 
-	# Muted gold for Treasury, muted sage green for Population
+	# Muted terracotta for Happiness (0..100%), gold for Treasury, sage green for Population
+	draw_polyline(happy_pts, Color("#d98c72"), 1.6, true)
 	draw_polyline(funds_pts, Color("#e6c989"), 2.0, true)
 	draw_polyline(pop_pts, Color("#88bf8e"), 2.0, true)

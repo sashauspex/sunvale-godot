@@ -122,6 +122,25 @@ func _init() -> void:
 	# 6. Display stretch aspect must expand so mobile screens trigger compact HUD
 	_assert(str(ProjectSettings.get_setting("display/window/stretch/aspect", "")) == "expand", "stretch aspect is expand for mobile")
 
+	# 7. Modal mutual exclusion, road upgrade hints, pause badge, and HistoryChart happiness curve fallback
+	hud.open_modal(hud._modal_budget)
+	_assert(hud._modal_budget.visible and not hud._modal_save.visible, "open_modal shows budget")
+	hud.open_modal(hud._modal_save)
+	_assert(hud._modal_save.visible and not hud._modal_budget.visible, "open_modal closes budget when opening save")
+	hud.close_all_modals()
+	var st_road: Dictionary = CityState.get_tile(city, 2, oc_y)
+	_assert(HudUI.format_road_upgrade_hint(st_road).contains("Авеню +$15"), "street upgrade hint shows avenue diff")
+	_assert(HudUI.format_road_upgrade_hint(st_road).contains("Шоссе +$35"), "street upgrade hint shows highway diff")
+	hud.refresh(city, {"tool": "inspect", "overlay": "none", "paused": true, "sim_speed": 1, "hover_tile": null, "selected_tile": null, "preview_tiles": [], "is_painting": false, "status_msg": ""})
+	_assert(hud._cal_label.text.contains("Пауза"), "calendar label displays pause indicator")
+	var ChartScript2 := load("res://src/history_chart.gd")
+	var chart2: Control = ChartScript2.new()
+	chart2.set_history([
+		{"tick": 1, "population": 24, "funds": 2500},
+		{"tick": 2, "population": 36, "funds": 2620, "happiness": 78},
+	])
+	chart2.free()
+
 	hud.free()
 
 	if _failed:
