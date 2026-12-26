@@ -139,7 +139,27 @@ func _init() -> void:
 		{"tick": 1, "population": 24, "funds": 2500},
 		{"tick": 2, "population": 36, "funds": 2620, "happiness": 78},
 	])
+	_assert(is_equal_approx(ChartScript2.normalize_series_value(50.0, 50.0, 50.0), 0.5), "flat HistoryChart series centers at 0.5")
+	_assert(is_equal_approx(ChartScript2.normalize_series_value(75.0, 50.0, 100.0), 0.5), "HistoryChart midpoint normalizes to 0.5")
 	chart2.free()
+
+	# 8. Task 3: event modal closes underlying modals, mobile inspector docks bottom, transit buttons reflect unlock, budget splits transit
+	var compact_lay := HudUI.get_inspector_layout(true)
+	var desktop_lay := HudUI.get_inspector_layout(false)
+	_assert(is_equal_approx(float(compact_lay.anchor_top), 1.0), "compact inspector anchors above bottom dock")
+	_assert(is_equal_approx(float(desktop_lay.anchor_top), 0.0), "desktop inspector anchors top-right")
+	hud.open_modal(hud._modal_budget)
+	city.pending_event = {"id": "festival", "tick": 6}
+	hud._sync_event_modal(city)
+	_assert(hud._modal_event.visible and not hud._modal_budget.visible, "event modal closes open budget modal")
+	city.pending_event = null
+	hud._sync_event_modal(city)
+	var bus_btn: Button = hud._tool_buttons["bus_stop"]
+	_assert(bus_btn.text.contains("360"), "locked bus button shows unlock population threshold")
+	city.completed_milestones.append("town")
+	hud.refresh(city, {"tool": "inspect", "overlay": "none", "paused": false, "sim_speed": 1, "hover_tile": null, "selected_tile": null, "preview_tiles": [], "is_painting": false, "status_msg": ""})
+	_assert(not bus_btn.text.contains("360"), "unlocked bus button removes lock threshold")
+	_assert(hud._bud_labels.has("tr_upk") and hud._bud_labels.has("tr_net"), "budget displays transit upkeep and net lines")
 
 	hud.free()
 

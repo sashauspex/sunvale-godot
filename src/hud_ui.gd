@@ -302,6 +302,34 @@ func set_vignette_visible(is_on: bool) -> void:
 		_vignette_rect.visible = is_on
 
 
+static func get_inspector_layout(compact: bool) -> Dictionary:
+	if compact:
+		return {
+			"anchor_left": 0.0,
+			"anchor_right": 1.0,
+			"anchor_top": 1.0,
+			"anchor_bottom": 1.0,
+			"offset_left": 10.0,
+			"offset_right": -10.0,
+			"offset_top": -136.0,
+			"offset_bottom": -136.0,
+			"grow_vertical": Control.GROW_DIRECTION_BEGIN,
+			"min_width": 0.0,
+		}
+	return {
+		"anchor_left": 1.0,
+		"anchor_right": 1.0,
+		"anchor_top": 0.0,
+		"anchor_bottom": 0.0,
+		"offset_left": -266.0,
+		"offset_right": -10.0,
+		"offset_top": 86.0,
+		"offset_bottom": 86.0,
+		"grow_vertical": Control.GROW_DIRECTION_END,
+		"min_width": 256.0,
+	}
+
+
 func _apply_responsive_layout() -> void:
 	var vp := get_viewport()
 	if vp == null:
@@ -322,14 +350,23 @@ func _apply_responsive_layout() -> void:
 	if _ov_scroll != null:
 		_ov_scroll.custom_minimum_size = Vector2(minf(sz.x - 42.0, 440.0), 46.0 if _is_compact_layout else 34.0)
 	if _goal_panel != null:
-		_goal_panel.custom_minimum_size = Vector2(190.0 if _is_compact_layout else 256.0, 0.0)
+		_goal_panel.custom_minimum_size = Vector2(minf(sz.x - 20.0, 236.0) if _is_compact_layout else 256.0, 0.0)
 	if _event_log_label != null:
 		_event_log_label.visible = not _is_compact_layout
 	if _tool_hint != null:
 		_tool_hint.visible = not _is_compact_layout
 	if _insp_panel != null:
-		_insp_panel.offset_left = -196.0 if _is_compact_layout else -266.0
-		_insp_panel.custom_minimum_size = Vector2(186.0 if _is_compact_layout else 256.0, 0.0)
+		var lay := get_inspector_layout(_is_compact_layout)
+		_insp_panel.anchor_left = float(lay.anchor_left)
+		_insp_panel.anchor_right = float(lay.anchor_right)
+		_insp_panel.anchor_top = float(lay.anchor_top)
+		_insp_panel.anchor_bottom = float(lay.anchor_bottom)
+		_insp_panel.offset_left = float(lay.offset_left)
+		_insp_panel.offset_right = float(lay.offset_right)
+		_insp_panel.offset_top = float(lay.offset_top)
+		_insp_panel.offset_bottom = float(lay.offset_bottom)
+		_insp_panel.grow_vertical = int(lay.grow_vertical)
+		_insp_panel.custom_minimum_size = Vector2(float(lay.min_width), 0.0)
 
 	for mc in _modal_cards:
 		var card: PanelContainer = mc.card
@@ -665,7 +702,9 @@ func _build_modals() -> void:
 		{"k": "rev", "t": "Всего доходов"},
 		{"k": "road", "t": "Дороги и мосты"},
 		{"k": "park", "t": "Парки"},
-		{"k": "srv", "t": "Ветряки, клиники и транспорт"},
+		{"k": "srv", "t": "Ветряки и клиники"},
+		{"k": "tr_upk", "t": "Содержание транспорта"},
+		{"k": "tr_net", "t": "Итог транспорта"},
 		{"k": "debt", "t": "Проценты по долгу"},
 		{"k": "upkeep", "t": "Всего расходов"},
 		{"k": "net", "t": "Чистый поток / мес"},
@@ -1171,6 +1210,16 @@ func refresh(city: Dictionary, state: Dictionary) -> void:
 	for t_key in _tool_buttons.keys():
 		var tb: Button = _tool_buttons[t_key]
 		tb.button_pressed = (str(t_key) == cur_tool)
+	if _tool_buttons.has("bus_stop"):
+		var bus_open := Transit.is_stop_unlocked(city, "bus")
+		var bb_btn: Button = _tool_buttons["bus_stop"]
+		bb_btn.text = "Автобус $60" if bus_open else "Автобус $60 [360 жит.]"
+		bb_btn.modulate = Color.WHITE if bus_open else Color(1.0, 1.0, 1.0, 0.65)
+	if _tool_buttons.has("tram_stop"):
+		var tram_open := Transit.is_stop_unlocked(city, "tram")
+		var tr_btn: Button = _tool_buttons["tram_stop"]
+		tr_btn.text = "Трамвай $120" if tram_open else "Трамвай $120 [700 жит.]"
+		tr_btn.modulate = Color.WHITE if tram_open else Color(1.0, 1.0, 1.0, 0.65)
 	var tmeta: Dictionary = Constants.TOOL_META.get(cur_tool, {})
 	if not tmeta.is_empty():
 		_tool_hint.text = "%s · ПКМ: орбита · WASD/СКМ: панорама · T/H/P/V/B: слои · F/G: вид · Пробел/M: время" % str(tmeta.get("description", ""))
@@ -1224,14 +1273,21 @@ func refresh(city: Dictionary, state: Dictionary) -> void:
 	if _tax_slider != null:
 		_tax_slider.set_value_no_signal(float(int(city.tax_rate)))
 		_tax_val_label.text = "%d%%" % int(city.tax_rate)
+		var tr_rev_v: int = int(budget.get("transit_revenue", 0))
+		var tr_upk_v: int = int(budget.get("transit_upkeep", 0))
+		var tr_net_v: int = tr_rev_v - tr_upk_v
 		(_bud_labels["res"] as Label).text = "$%d" % int(budget.residential_tax)
 		(_bud_labels["com"] as Label).text = "$%d" % int(budget.commercial_tax)
 		(_bud_labels["ind"] as Label).text = "$%d" % int(budget.industrial_tax)
-		(_bud_labels["tr_rev"] as Label).text = "$%d" % int(budget.get("transit_revenue", 0))
+		(_bud_labels["tr_rev"] as Label).text = "$%d" % tr_rev_v
 		(_bud_labels["rev"] as Label).text = "$%d" % int(budget.total_revenue)
 		(_bud_labels["road"] as Label).text = "$%d" % int(budget.road_upkeep)
 		(_bud_labels["park"] as Label).text = "$%d" % int(budget.park_upkeep)
-		(_bud_labels["srv"] as Label).text = "$%d" % int(budget.service_upkeep)
+		(_bud_labels["srv"] as Label).text = "$%d" % maxi(0, int(budget.service_upkeep) - tr_upk_v)
+		(_bud_labels["tr_upk"] as Label).text = "$%d" % tr_upk_v
+		var tnl: Label = _bud_labels["tr_net"]
+		tnl.text = "%s$%d/мес" % ["+" if tr_net_v >= 0 else "", tr_net_v]
+		tnl.add_theme_color_override("font_color", TEXT_POS if tr_net_v > 0 else (TEXT_NEG if tr_net_v < 0 else TEXT_MUTED))
 		(_bud_labels["debt"] as Label).text = "$%d" % int(budget.debt_interest)
 		(_bud_labels["upkeep"] as Label).text = "$%d" % int(budget.total_upkeep)
 		var nl: Label = _bud_labels["net"]
@@ -1244,7 +1300,11 @@ func refresh(city: Dictionary, state: Dictionary) -> void:
 			var hist: Array = city.get("history", [])
 			_history_chart.set_history(hist)
 			if _hist_caption_label != null:
-				_hist_caption_label.text = "Насел. (зел.) · Казна (зол.) · Счастье (терр.)" if hist.size() >= 2 else "Накопится со 2-го месяца"
+				if hist.size() >= 2:
+					var last_h: Dictionary = hist[hist.size() - 1]
+					_hist_caption_label.text = "Насел. %d (зел.) · $%d (зол.) · %d%% (терр.)" % [int(last_h.get("population", 0)), int(last_h.get("funds", 0)), int(last_h.get("happiness", 70))]
+				else:
+					_hist_caption_label.text = "Накопится со 2-го месяца"
 
 	_update_inspector(city, state)
 	_sync_event_modal(city)
@@ -1272,4 +1332,5 @@ func _sync_event_modal(city: Dictionary) -> void:
 		var cb := _btn(str(ch.label), 12)
 		cb.pressed.connect(func() -> void: event_choice_selected.emit(idx))
 		_event_choices_box.add_child(cb)
+	close_all_modals()
 	_modal_event.visible = true
