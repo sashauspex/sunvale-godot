@@ -156,6 +156,12 @@ func _init() -> void:
 	CityState.get_tile(st_city, pier_pt.x, pier_pt.y).type = Constants.TILE_TYPE.BRIDGE
 	_assert(CityRenderer3D.should_hide_story_pier(st_city, pier_pt), "story pier hides when bridge placed on pier tile")
 
+	# 7. MSAA cap on WebGL preserves smooth 2X while desktop retains 4X
+	_assert(CityRenderer3D.get_target_msaa(0, false) == Viewport.MSAA_DISABLED, "low quality disables MSAA")
+	_assert(CityRenderer3D.get_target_msaa(1, false) == Viewport.MSAA_2X, "medium quality uses 2X")
+	_assert(CityRenderer3D.get_target_msaa(2, false) == Viewport.MSAA_4X, "high desktop quality uses 4X")
+	_assert(CityRenderer3D.get_target_msaa(2, true) == Viewport.MSAA_2X, "high WebGL quality caps at 2X")
+
 	rend.free()
 
 	if _failed:

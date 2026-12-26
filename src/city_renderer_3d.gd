@@ -789,6 +789,10 @@ func _apply_day_cycle_visuals() -> void:
 	if _taillight_mat != null:
 		var t_ramp: float = smoothstep(0.15, 0.72, evening)
 		_taillight_mat.emission_energy_multiplier = lerpf(0.25, 1.65, t_ramp)
+	if _mat_cache.has("campfire_flame"):
+		var f_ramp: float = smoothstep(0.15, 0.80, evening)
+		var fm: StandardMaterial3D = _mat_cache["campfire_flame"]
+		fm.emission_energy_multiplier = lerpf(0.85, 2.45, f_ramp)
 
 
 func sync_season(city: Dictionary) -> void:
@@ -1202,6 +1206,15 @@ func spawn_build_puff(x: int, y: int, is_bulldoze: bool = false) -> void:
 	})
 
 
+static func get_target_msaa(level: int, is_web: bool) -> int:
+	var clamped: int = clampi(level, 0, 2)
+	if clamped == 0:
+		return Viewport.MSAA_DISABLED
+	if clamped == 1 or is_web:
+		return Viewport.MSAA_2X
+	return Viewport.MSAA_4X
+
+
 func set_quality_level(level: int) -> void:
 	_quality_level = clampi(level, 0, 2)
 	if sun_light != null:
@@ -1219,12 +1232,7 @@ func set_quality_level(level: int) -> void:
 	_max_people_cap = 24 if _quality_level == 0 else (48 if _quality_level == 1 else 72)
 	var vp := get_viewport()
 	if vp != null:
-		if _quality_level == 0:
-			vp.msaa_3d = Viewport.MSAA_DISABLED
-		elif _quality_level == 1:
-			vp.msaa_3d = Viewport.MSAA_2X
-		else:
-			vp.msaa_3d = Viewport.MSAA_4X
+		vp.msaa_3d = get_target_msaa(_quality_level, OS.has_feature("web")) as Viewport.MSAA
 
 
 func _setup_camera() -> void:
@@ -1446,6 +1454,7 @@ func _build_diorama_base(city: Dictionary) -> void:
 	sea_plane.mesh = sea_mesh
 	sea_plane.material_override = _get_textured_mat("valley_floor", Color("#5c6e54"), "grass", 0.96, 0.0, 32.0, 0.25)
 	sea_plane.position = Vector3(world_w * 0.5, -2.02, world_h * 0.5)
+	sea_plane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	diorama_root.add_child(sea_plane)
 
 	# Low green foothills and distant dusty-slate mountain ridges framing the valley
@@ -1467,7 +1476,8 @@ func _build_diorama_base(city: Dictionary) -> void:
 		var hsx: float = 16.0 + float((hi * 13) % 10)
 		var hsy: float = 3.2 + float((hi * 7) % 5) * 0.9
 		var hsz: float = 14.0 + float((hi * 19) % 11)
-		_add_sphere(diorama_root, 1.0, Vector3(hx, -2.2 + hsy * 0.35, hz), hill_mat, Vector3(hsx, hsy, hsz))
+		var h_mi := _add_sphere(diorama_root, 1.0, Vector3(hx, -2.2 + hsy * 0.35, hz), hill_mat, Vector3(hsx, hsy, hsz))
+		h_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	for mi in range(22):
 		var mang: float = float(mi) * TAU / 22.0 + 0.14
@@ -1477,7 +1487,8 @@ func _build_diorama_base(city: Dictionary) -> void:
 		var msx: float = 28.0 + float((mi * 11) % 14)
 		var msy: float = 11.0 + float((mi * 7) % 11) * 1.4
 		var mat_m: StandardMaterial3D = mtn_far_mat if (mi % 2 == 0) else mtn_mat
-		_add_cyl(diorama_root, 2.2, msx, msy, Vector3(mx, -2.0 + msy * 0.45, mz), mat_m, 7)
+		var m_mi := _add_cyl(diorama_root, 2.2, msx, msy, Vector3(mx, -2.0 + msy * 0.45, mz), mat_m, 7)
+		m_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	# Regional road continues beyond the west edge through the valley to distant hills
 	var oc: Variant = city.get("outside_connection", null)
@@ -1572,10 +1583,12 @@ func _build_diorama_base(city: Dictionary) -> void:
 			flame_mat.roughness = 0.5
 			_mat_cache["campfire_flame"] = flame_mat
 		var flame := _add_cyl(camp_grp, 0.015, 0.085, 0.22, fire_pos + Vector3(0.0, 0.12, 0.0), flame_mat, 6)
+		flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_campfire_flames.append({"node": flame, "base_y": 0.12, "phase": 0.0})
 		_add_lamp_pool(camp_grp, fire_pos + Vector3(0.0, 0.025, 0.0), 1.35)
 		for ci in range(2):
 			var cpuff := _add_sphere(camp_grp, 0.055, fire_pos + Vector3(0.0, 0.30, 0.0), _house_smoke_mat)
+			cpuff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			_campfire_smoke.append({"node": cpuff, "origin": fire_pos + Vector3(0.0, 0.30, 0.0), "phase": float(ci) * 0.5})
 
 		# Place wooden pier + bobbing settler boat one tile south of main road row cy
@@ -2272,13 +2285,17 @@ func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: 
 		for ci in range(4):
 			var off_c: float = -bar_span * 0.5 + float(ci) * bar_step
 			if n:
-				_add_box(root, Vector3(0.09, 0.012, bar_len), Vector3(off_c, base_y + 0.066, -cw_off), xwalk_mat)
+				var cwn := _add_box(root, Vector3(0.09, 0.012, bar_len), Vector3(off_c, base_y + 0.066, -cw_off), xwalk_mat)
+				cwn.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			if s:
-				_add_box(root, Vector3(0.09, 0.012, bar_len), Vector3(off_c, base_y + 0.066, cw_off), xwalk_mat)
+				var cws := _add_box(root, Vector3(0.09, 0.012, bar_len), Vector3(off_c, base_y + 0.066, cw_off), xwalk_mat)
+				cws.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			if w:
-				_add_box(root, Vector3(bar_len, 0.012, 0.09), Vector3(-cw_off, base_y + 0.066, off_c), xwalk_mat)
+				var cww := _add_box(root, Vector3(bar_len, 0.012, 0.09), Vector3(-cw_off, base_y + 0.066, off_c), xwalk_mat)
+				cww.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			if e:
-				_add_box(root, Vector3(bar_len, 0.012, 0.09), Vector3(cw_off, base_y + 0.066, off_c), xwalk_mat)
+				var cwe := _add_box(root, Vector3(bar_len, 0.012, 0.09), Vector3(cw_off, base_y + 0.066, off_c), xwalk_mat)
+				cwe.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	# Subtle inlaid steel tram rail tracks along active tram routes
 	if _tram_rail_tiles.has("%d,%d" % [x, y]):
@@ -2293,15 +2310,19 @@ func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: 
 			var r_end: float = 1.0 if ts else 0.22
 			var r_len: float = r_end - r_start
 			var r_mid: float = (r_start + r_end) * 0.5
-			_add_box(root, Vector3(0.036, 0.014, r_len), Vector3(-rail_g, base_y + 0.069, r_mid), rail_steel)
-			_add_box(root, Vector3(0.036, 0.014, r_len), Vector3(rail_g, base_y + 0.069, r_mid), rail_steel)
+			var rv1 := _add_box(root, Vector3(0.036, 0.014, r_len), Vector3(-rail_g, base_y + 0.069, r_mid), rail_steel)
+			var rv2 := _add_box(root, Vector3(0.036, 0.014, r_len), Vector3(rail_g, base_y + 0.069, r_mid), rail_steel)
+			rv1.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			rv2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if tw or te:
 			var r_start_x: float = -1.0 if tw else -0.22
 			var r_end_x: float = 1.0 if te else 0.22
 			var r_len_x: float = r_end_x - r_start_x
 			var r_mid_x: float = (r_start_x + r_end_x) * 0.5
-			_add_box(root, Vector3(r_len_x, 0.014, 0.036), Vector3(r_mid_x, base_y + 0.069, -rail_g), rail_steel)
-			_add_box(root, Vector3(r_len_x, 0.014, 0.036), Vector3(r_mid_x, base_y + 0.069, rail_g), rail_steel)
+			var rh1 := _add_box(root, Vector3(r_len_x, 0.014, 0.036), Vector3(r_mid_x, base_y + 0.069, -rail_g), rail_steel)
+			var rh2 := _add_box(root, Vector3(r_len_x, 0.014, 0.036), Vector3(r_mid_x, base_y + 0.069, rail_g), rail_steel)
+			rh1.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			rh2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	# Transit stop shelter (bus or tram), placed on a non-road side inside tile bounds
 	var stop_kind: String = str(tile.get("transit_stop", ""))
@@ -2448,6 +2469,7 @@ func _build_house(root: Node3D, pos: Vector3, footprint: Vector2, wall_h: float,
 	if roof_idx % 2 == 0:
 		for si in range(2):
 			var hpuff := _add_sphere(house, 0.065, Vector3(ch_pos.x, wall_base + wall_h + roof_h * 1.05, ch_pos.z), _house_smoke_mat)
+			hpuff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			hpuff.set_meta("anim_kind", "house_smoke")
 			hpuff.set_meta("smoke_phase", float(si) * 0.5 + float(roof_idx) * 0.23 + pos.x * 0.31)
 
@@ -2718,6 +2740,7 @@ func _build_industrial(root: Node3D, tile: Dictionary) -> void:
 
 	for i in range(3):
 		var puff := _add_sphere(root, 0.14, Vector3(stack_pos.x, stack_h + 0.14, stack_pos.z), _smoke_mat)
+		puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		puff.set_meta("anim_kind", "smoke")
 		puff.set_meta("smoke_phase", float(i) / 3.0 + float(int(tile.x) + int(tile.y)) * 0.13)
 
