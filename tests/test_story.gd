@@ -50,6 +50,10 @@ func _init() -> void:
 	_assert(restored.get("story", null) != null, "story survives save/load")
 	_assert(int((restored.story as Dictionary).get("families_arrived", 0)) == 1, "families count preserved")
 
+	for _i in range(6):
+		Sim.step_simulation(restored, func() -> float: return 0.5)
+	_assert(int((restored.story as Dictionary).get("families_arrived", 0)) == Story.FOUNDER_FAMILIES.size(), "families cap at FOUNDER_FAMILIES.size()")
+
 	if _failed:
 		quit(1)
 		return

@@ -114,6 +114,33 @@ func _init() -> void:
 	_assert(int(batch.budget.net_income) == int(eager.budget.net_income), "batch net_income matches eager")
 	_assert(int(batch.funds) == int(eager.funds), "batch funds matches eager")
 
+	# 7. Bridge drag-cost over water charges bridge cost ($60)
+	var wc := Sim.create_city(2026, 24, 18, false)
+	CityState.get_tile(wc, 10, 8).terrain = Constants.TERRAIN.WATER
+	CityState.get_tile(wc, 11, 8).terrain = Constants.TERRAIN.GRASS
+	var est_mix := Sim.compute_drag_cost(wc, [Vector2i(10, 8), Vector2i(11, 8)], Constants.TOOLS.ROAD)
+	_assert(int(est_mix.valid_count) == 2 and int(est_mix.cost) == 75, "road+bridge drag cost = $60+$15=$75")
+
+	# 8. Legacy camelCase save deserialization (missing road_tier/transit_stop/happiness)
+	var legacy_grid: Array = []
+	for ly in range(4):
+		var lrow: Array = []
+		for lx in range(4):
+			lrow.append({"x": lx, "y": ly, "terrain": "water" if lx == 3 else "grass", "variant": 0, "type": "road" if (ly == 1 and lx <= 1) else "empty", "level": 0, "growth": 0})
+		legacy_grid.append(lrow)
+	var legacy_json := JSON.stringify({
+		"version": 1, "name": "OldTown", "seed": 42, "width": 4, "height": 4,
+		"tick": 5, "funds": 1800, "taxRate": 11, "outsideConnection": {"x": 0, "y": 1, "dir": "west"},
+		"completedMilestones": ["hamlet"], "grid": legacy_grid,
+		"history": [{"tick": 4, "population": 12, "funds": 1750}],
+	})
+	var leg := Sim.deserialize_city(legacy_json)
+	_assert(not leg.is_empty(), "legacy camelCase save loads cleanly")
+	_assert(int(leg.tax_rate) == 11, "legacy taxRate parsed")
+	_assert((leg.completed_milestones as Array).has("hamlet"), "legacy completedMilestones parsed")
+	_assert(bool(CityState.get_tile(leg, 0, 1).connected), "legacy outsideConnection connects road")
+	_assert(int(CityState.get_tile(leg, 0, 1).get("road_tier", -1)) == 0, "legacy road_tier defaults to 0")
+
 	if _failed:
 		quit(1)
 		return
