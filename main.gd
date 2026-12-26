@@ -10,6 +10,7 @@ const AudioManager = preload("res://src/audio_manager.gd")
 const SIM_STEP_INTERVAL_SEC: float = 3.6
 const AUTOSAVE_INTERVAL_SEC: float = 15.0
 const SAVE_PATH: String = "user://sunvale_save.json"
+const SETTINGS_PATH: String = "user://sunvale_settings.cfg"
 
 var city: Dictionary
 var renderer: CityRenderer3D
@@ -19,6 +20,12 @@ var time_sec: float = 0.0
 var sim_accumulator: float = 0.0
 var autosave_accumulator: float = 0.0
 var rng := RandomNumberGenerator.new()
+
+var _prefs := {
+	"quality_level": 2,
+	"day_cycle_enabled": true,
+	"sound_enabled": true,
+}
 
 var state := {
 	"tool": Constants.TOOLS.INSPECT,
@@ -39,6 +46,8 @@ var state := {
 var _cursor_dirty: bool = true
 var _overlay_dirty: bool = true
 var _known_milestones: int = 0
+var _known_families: int = 0
+var _save_dirty: bool = false
 var _speed_before_event: int = -1
 
 # Multi-touch gesture state (Issue #3 owner mobile/touch requirement)
@@ -51,29 +60,75 @@ var _touch_prev_angle: float = 0.0
 var _touch_prev_center: Vector2 = Vector2.ZERO
 
 
+func _get_story_families(c: Dictionary) -> int:
+	var st: Variant = c.get("story", null)
+	if st is Dictionary:
+		return int((st as Dictionary).get("families_arrived", 0))
+	return 0
+
+
+func _cancel_active_gestures() -> void:
+	state.is_painting = false
+	state.drag_start = null
+	state.preview_tiles = []
+	state.is_orbiting = false
+	state.is_panning = false
+	_cursor_dirty = true
+
+
+static func load_settings(path: String = SETTINGS_PATH) -> Dictionary:
+	var out := {
+		"quality_level": 2,
+		"day_cycle_enabled": true,
+		"sound_enabled": true,
+	}
+	var cfg := ConfigFile.new()
+	if cfg.load(path) == OK:
+		out["quality_level"] = clampi(int(cfg.get_value("graphics", "quality_level", 2)), 0, 2)
+		out["day_cycle_enabled"] = bool(cfg.get_value("graphics", "day_cycle_enabled", true))
+		out["sound_enabled"] = bool(cfg.get_value("audio", "sound_enabled", true))
+	return out
+
+
+static func save_settings(prefs: Dictionary, path: String = SETTINGS_PATH) -> bool:
+	var cfg := ConfigFile.new()
+	cfg.set_value("graphics", "quality_level", clampi(int(prefs.get("quality_level", 2)), 0, 2))
+	cfg.set_value("graphics", "day_cycle_enabled", bool(prefs.get("day_cycle_enabled", true)))
+	cfg.set_value("audio", "sound_enabled", bool(prefs.get("sound_enabled", true)))
+	return cfg.save(path) == OK
+
+
 func _ready() -> void:
 	rng.randomize()
+	_prefs = load_settings(SETTINGS_PATH)
 	var loaded: Variant = Sim.load_city_from_file(SAVE_PATH)
 	if loaded is Dictionary and not (loaded as Dictionary).is_empty():
 		city = loaded
 	else:
 		city = Sim.create_story_city(2026, Constants.GRID_WIDTH, Constants.GRID_HEIGHT)
 	_known_milestones = (city.get("completed_milestones", []) as Array).size()
+	_known_families = _get_story_families(city)
 
 	renderer = CityRenderer3D.new()
 	renderer.name = "CityRenderer3D"
 	add_child(renderer)
-	renderer.set_quality_level(2)
+	renderer.set_quality_level(int(_prefs.quality_level))
+	renderer.set_day_cycle_enabled(bool(_prefs.day_cycle_enabled))
 	renderer.rebuild_city(city)
 	renderer.sync_season(city)
 	renderer.focus_starter_city(city)
 
 	audio = AudioManager.new()
 	add_child(audio)
+	audio.set_muted(not bool(_prefs.sound_enabled))
 
 	hud = HudUI.new()
 	add_child(hud)
 	_connect_hud_signals()
+	hud.set_quality_selection(int(_prefs.quality_level))
+	hud.set_vignette_visible(int(_prefs.quality_level) >= 1)
+	hud.set_day_cycle_selection(bool(_prefs.day_cycle_enabled))
+	hud.set_sound_selection(bool(_prefs.sound_enabled))
 	_refresh_hud()
 	_check_pending_event_pause()
 	_maybe_show_intro()
@@ -107,6 +162,8 @@ func _connect_hud_signals() -> void:
 
 
 func _on_sound_toggled(enabled: bool) -> void:
+	_prefs["sound_enabled"] = enabled
+	save_settings(_prefs, SETTINGS_PATH)
 	if audio != null:
 		audio.set_muted(not enabled)
 		if enabled:
@@ -115,6 +172,8 @@ func _on_sound_toggled(enabled: bool) -> void:
 
 
 func _on_day_cycle_toggled(enabled: bool) -> void:
+	_prefs["day_cycle_enabled"] = enabled
+	save_settings(_prefs, SETTINGS_PATH)
 	renderer.set_day_cycle_enabled(enabled)
 	_show_status("Цикл дня и заката: вкл" if enabled else "Освещение: постоянный мягкий закат")
 
@@ -125,31 +184,36 @@ func _on_intro_dismissed() -> void:
 		var st_dict: Dictionary = st
 		st_dict["intro_seen"] = true
 		city["story"] = st_dict
-		Sim.save_city_to_file(city, SAVE_PATH)
+		if Sim.save_city_to_file(city, SAVE_PATH):
+			_save_dirty = false
 
 
 func _on_new_story_requested() -> void:
 	city = Sim.create_story_city(2026, Constants.GRID_WIDTH, Constants.GRID_HEIGHT)
 	_known_milestones = (city.get("completed_milestones", []) as Array).size()
+	_known_families = _get_story_families(city)
 	_speed_before_event = -1
 	sim_accumulator = 0.0
 	state.selected_tile = null
-	state.preview_tiles = []
+	_cancel_active_gestures()
 	renderer.rebuild_city(city)
 	renderer.sync_season(city)
 	renderer.focus_starter_city(city)
 	_overlay_dirty = true
 	_cursor_dirty = true
-	Sim.save_city_to_file(city, SAVE_PATH)
+	if Sim.save_city_to_file(city, SAVE_PATH):
+		_save_dirty = false
 	_refresh_hud()
 	_maybe_show_intro()
 
 
 func _on_quality_changed(level: int) -> void:
-	renderer.set_quality_level(level)
-	hud.set_vignette_visible(level >= 1)
+	_prefs["quality_level"] = clampi(level, 0, 2)
+	save_settings(_prefs, SETTINGS_PATH)
+	renderer.set_quality_level(int(_prefs.quality_level))
+	hud.set_vignette_visible(int(_prefs.quality_level) >= 1)
 	var names := ["Низкое", "Среднее", "Высокое"]
-	_show_status("Качество графики: %s" % names[clampi(level, 0, 2)])
+	_show_status("Качество графики: %s" % names[int(_prefs.quality_level)])
 
 
 func _process(delta: float) -> void:
@@ -168,7 +232,8 @@ func _process(delta: float) -> void:
 	autosave_accumulator += dt
 	if autosave_accumulator >= AUTOSAVE_INTERVAL_SEC:
 		autosave_accumulator = 0.0
-		if Sim.save_city_to_file(city, SAVE_PATH):
+		if _save_dirty and Sim.save_city_to_file(city, SAVE_PATH):
+			_save_dirty = false
 			hud.set_save_status("Автосохранено (%s)" % Sim.format_calendar(int(city.tick)))
 
 	if float(state.status_timer) > 0.0:
@@ -200,6 +265,7 @@ func _check_pending_event_pause() -> void:
 	if Sim.get_pending_event(city) != null and _speed_before_event < 0:
 		_speed_before_event = 0 if bool(state.paused) else int(state.sim_speed)
 		state.paused = true
+		_cancel_active_gestures()
 		_refresh_hud()
 
 
@@ -208,7 +274,9 @@ func _advance_month() -> void:
 		_check_pending_event_pause()
 		return
 	Sim.step_simulation(city)
+	_save_dirty = true
 	var ms_arr: Array = city.get("completed_milestones", [])
+	var showed_toast := false
 	if ms_arr.size() > _known_milestones:
 		_known_milestones = ms_arr.size()
 		renderer.trigger_milestone_fireworks(city)
@@ -217,6 +285,14 @@ func _advance_month() -> void:
 		var elog: Array = city.get("event_log", [])
 		if not elog.is_empty():
 			_show_status(str((elog[elog.size() - 1] as Dictionary).get("text", "")))
+			showed_toast = true
+	var fam_now := _get_story_families(city)
+	if fam_now > _known_families:
+		_known_families = fam_now
+		if not showed_toast:
+			var elog2: Array = city.get("event_log", [])
+			if not elog2.is_empty():
+				_show_status(str((elog2[elog2.size() - 1] as Dictionary).get("text", "")))
 	_check_pending_event_pause()
 	renderer.sync_city_tiles(city)
 	renderer.sync_season(city)
@@ -234,6 +310,7 @@ func _on_step_month_requested() -> void:
 
 func _on_tax_rate_changed(rate: int) -> void:
 	Sim.set_tax_rate(city, float(rate))
+	_save_dirty = true
 	_overlay_dirty = true
 	_refresh_hud()
 
@@ -251,13 +328,15 @@ func _on_event_choice_selected(choice_idx: int) -> void:
 	if bool(res.get("ok", false)):
 		var ch: Dictionary = res.choice
 		_show_status(str(ch.result))
-	Sim.save_city_to_file(city, SAVE_PATH)
+	if Sim.save_city_to_file(city, SAVE_PATH):
+		_save_dirty = false
 	_overlay_dirty = true
 	_refresh_hud()
 
 
 func _on_save_requested() -> void:
 	if Sim.save_city_to_file(city, SAVE_PATH):
+		_save_dirty = false
 		hud.set_save_status("Сохранено в %s" % SAVE_PATH)
 		_show_status("Город сохранён")
 	else:
@@ -270,9 +349,11 @@ func _on_load_requested() -> void:
 	if loaded is Dictionary and not (loaded as Dictionary).is_empty():
 		city = loaded
 		_known_milestones = (city.get("completed_milestones", []) as Array).size()
+		_known_families = _get_story_families(city)
+		_save_dirty = false
 		_speed_before_event = -1
 		state.selected_tile = null
-		state.preview_tiles = []
+		_cancel_active_gestures()
 		renderer.rebuild_city(city)
 		renderer.sync_season(city)
 		renderer.focus_starter_city(city)
@@ -290,16 +371,18 @@ func _on_load_requested() -> void:
 func _on_new_starter_requested() -> void:
 	city = Sim.create_city(2026, Constants.GRID_WIDTH, Constants.GRID_HEIGHT, true)
 	_known_milestones = (city.get("completed_milestones", []) as Array).size()
+	_known_families = _get_story_families(city)
 	_speed_before_event = -1
 	sim_accumulator = 0.0
 	state.selected_tile = null
-	state.preview_tiles = []
+	_cancel_active_gestures()
 	renderer.rebuild_city(city)
 	renderer.sync_season(city)
 	renderer.focus_starter_city(city)
 	_overlay_dirty = true
 	_cursor_dirty = true
-	Sim.save_city_to_file(city, SAVE_PATH)
+	if Sim.save_city_to_file(city, SAVE_PATH):
+		_save_dirty = false
 	_show_status("Сброшено к стартовому городу")
 
 
@@ -358,6 +441,7 @@ func _show_status(msg: String) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	var modal_open: bool = (hud != null and hud.has_open_modal())
 	if event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
 		if not st.pressed:
@@ -369,8 +453,14 @@ func _input(event: InputEvent) -> void:
 				state.is_painting = false
 				state.drag_start = null
 				state.preview_tiles = []
-				_commit_tiles(to_commit_t)
+				if not modal_open:
+					_commit_tiles(to_commit_t)
 				_cursor_dirty = true
+			elif was_single and not modal_open and str(state.tool) == Constants.TOOLS.INSPECT and _touch_moved_px < 14.0:
+				var tap_pos := renderer.screen_to_tile(st.position)
+				if CityState.get_tile(city, tap_pos.x, tap_pos.y) != null:
+					state.selected_tile = tap_pos
+					_cursor_dirty = true
 			if _touches.size() < 2:
 				_two_finger_active = false
 				_touch_prev_dist = 0.0
@@ -392,7 +482,8 @@ func _input(event: InputEvent) -> void:
 				state.is_painting = false
 				state.drag_start = null
 				state.preview_tiles = []
-				_commit_tiles(to_commit)
+				if not modal_open:
+					_commit_tiles(to_commit)
 				_cursor_dirty = true
 
 
@@ -403,17 +494,13 @@ func _handle_screen_touch(st: InputEventScreenTouch) -> void:
 		if _touches.size() == 1:
 			_touch_moved_px = 0.0
 			_two_finger_active = false
-			var tile_pos := renderer.screen_to_tile(st.position)
 			if str(state.tool) != Constants.TOOLS.INSPECT:
+				var tile_pos := renderer.screen_to_tile(st.position)
 				state.hover_tile = tile_pos
 				state.is_painting = true
 				state.drag_start = tile_pos
 				state.preview_tiles = _compute_drag_tiles(tile_pos, tile_pos)
 				_cursor_dirty = true
-			else:
-				if CityState.get_tile(city, tile_pos.x, tile_pos.y) != null:
-					state.selected_tile = tile_pos
-					_cursor_dirty = true
 		elif _touches.size() >= 2:
 			_two_finger_active = true
 			state.is_painting = false
@@ -483,7 +570,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var kc: int = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
 		if kc == KEY_ESCAPE:
-			if not hud.close_all_modals():
+			var did_close := hud.close_all_modals()
+			if not did_close and not hud.has_open_modal():
 				_set_tool(Constants.TOOLS.INSPECT)
 			return
 		if modal_open:
@@ -592,16 +680,18 @@ func _generate_new_map() -> void:
 	var new_seed := rng.randi_range(1000, 999999)
 	city = Sim.create_story_city(new_seed, Constants.GRID_WIDTH, Constants.GRID_HEIGHT)
 	_known_milestones = (city.get("completed_milestones", []) as Array).size()
+	_known_families = _get_story_families(city)
 	_speed_before_event = -1
 	sim_accumulator = 0.0
 	state.selected_tile = null
-	state.preview_tiles = []
+	_cancel_active_gestures()
 	renderer.rebuild_city(city)
 	renderer.sync_season(city)
 	renderer.focus_starter_city(city)
 	_overlay_dirty = true
 	_cursor_dirty = true
-	Sim.save_city_to_file(city, SAVE_PATH)
+	if Sim.save_city_to_file(city, SAVE_PATH):
+		_save_dirty = false
 	_show_status("Новая долина #%d" % new_seed)
 	_maybe_show_intro()
 
@@ -686,6 +776,7 @@ func _commit_tiles(coords: Array) -> void:
 			last_fail = str(res.get("reason", ""))
 
 	if built_count > 0:
+		_save_dirty = true
 		Sim.recompute_simulation_fields(city)
 		if audio != null:
 			if is_doze:
