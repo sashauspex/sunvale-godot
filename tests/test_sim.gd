@@ -141,6 +141,17 @@ func _init() -> void:
 	_assert(bool(CityState.get_tile(leg, 0, 1).connected), "legacy outsideConnection connects road")
 	_assert(int(CityState.get_tile(leg, 0, 1).get("road_tier", -1)) == 0, "legacy road_tier defaults to 0")
 
+	# 9. CityState.apply_tool(..., false) skips redundant per-tile BFS recompute during drag strokes
+	var defer_c := Sim.create_city(2026, 24, 18, true)
+	var d_cy: int = int(defer_c.outside_connection.y)
+	var d_x: int = 10
+	CityState.get_tile(defer_c, d_x, d_cy).terrain = Constants.TERRAIN.GRASS
+	var prev_roads: int = int(defer_c.metrics.road_count)
+	CityState.apply_tool(defer_c, d_x, d_cy, Constants.TOOLS.ROAD, false)
+	_assert(int(defer_c.metrics.road_count) == prev_roads, "deferred CityState.apply_tool skips immediate recompute")
+	Sim.recompute_simulation_fields(defer_c)
+	_assert(int(defer_c.metrics.road_count) == prev_roads + 1, "explicit recompute updates road_count")
+
 	if _failed:
 		quit(1)
 		return

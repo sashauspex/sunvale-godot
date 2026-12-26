@@ -227,7 +227,7 @@ static func can_place_tool(city: Dictionary, x: int, y: int, tool: String) -> Di
 	return {"ok": true, "reason": "", "cost": cost}
 
 
-static func apply_tool(city: Dictionary, x: int, y: int, tool: String) -> Dictionary:
+static func apply_tool(city: Dictionary, x: int, y: int, tool: String, recompute: bool = true) -> Dictionary:
 	var check := can_place_tool(city, x, y, tool)
 	var tile: Variant = get_tile(city, x, y)
 	if not bool(check.ok):
@@ -243,7 +243,8 @@ static func apply_tool(city: Dictionary, x: int, y: int, tool: String) -> Dictio
 	if tool == Constants.TOOLS.BULLDOZE:
 		if is_road_like(tile) and not str(tile.get("transit_stop", "")).is_empty():
 			tile["transit_stop"] = ""
-			recompute_basic_fields(city)
+			if recompute:
+				recompute_basic_fields(city)
 			return {"ok": true, "action": "bulldoze_stop", "cost": int(check.cost), "tile": tile}
 		if tile.type != Constants.TILE_TYPE.EMPTY:
 			tile.type = Constants.TILE_TYPE.EMPTY
@@ -257,7 +258,8 @@ static func apply_tool(city: Dictionary, x: int, y: int, tool: String) -> Dictio
 			tile["transit_stop"] = ""
 		elif tile.terrain == Constants.TERRAIN.FOREST:
 			tile.terrain = Constants.TERRAIN.GRASS
-		recompute_basic_fields(city)
+		if recompute:
+			recompute_basic_fields(city)
 		return {"ok": true, "action": "bulldoze", "cost": int(check.cost), "tile": tile}
 
 	if tool == Constants.TOOLS.ROAD:
@@ -271,7 +273,8 @@ static func apply_tool(city: Dictionary, x: int, y: int, tool: String) -> Dictio
 		tile.growth = 0
 		tile.population = 0
 		tile.jobs = 0
-		recompute_basic_fields(city)
+		if recompute:
+			recompute_basic_fields(city)
 		return {"ok": true, "action": "build", "cost": int(check.cost), "tile": tile}
 
 	if tile.terrain == Constants.TERRAIN.FOREST:
@@ -280,7 +283,8 @@ static func apply_tool(city: Dictionary, x: int, y: int, tool: String) -> Dictio
 	tile.level = 0
 	tile.growth = 0
 	update_tile_capacity(tile)
-	recompute_basic_fields(city)
+	if recompute:
+		recompute_basic_fields(city)
 	return {"ok": true, "action": "build", "cost": int(check.cost), "tile": tile}
 
 
