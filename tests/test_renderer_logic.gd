@@ -125,6 +125,24 @@ func _init() -> void:
 	_assert(is_equal_approx(CityRenderer3D.get_transit_lane_offset("tram"), 0.0), "tram centered on steel rails")
 	_assert(CityRenderer3D.get_transit_lane_offset("bus") > 0.2, "bus uses right-hand lane")
 
+	# 5. Extended river path, boat edge culling, and connected road cache
+	var raw_rp: Array = [Vector3(24.0, -0.1, 1.0), Vector3(24.2, -0.1, 3.0), Vector3(24.0, -0.1, 35.0)]
+	var ext_rp: Array = CityRenderer3D.extend_river_path(raw_rp, 3.6)
+	_assert(ext_rp.size() == 5, "extend_river_path prepends and appends endpoints")
+	_assert((ext_rp[0] as Vector3).z < -2.0, "north river extension exits north diorama edge")
+	_assert((ext_rp[4] as Vector3).z > 38.0, "south river extension exits south diorama edge")
+	_assert(not CityRenderer3D.is_river_boat_visible(-2.0, 36.0), "boat hidden north of diorama")
+	_assert(CityRenderer3D.is_river_boat_visible(18.0, 36.0), "boat visible inside diorama")
+	_assert(not CityRenderer3D.is_river_boat_visible(38.0, 36.0), "boat hidden south of diorama")
+
+	var nav_city := Sim.create_city(2026, 24, 18, true)
+	var iso: Dictionary = CityState.get_tile(nav_city, 20, 2)
+	iso.terrain = Constants.TERRAIN.GRASS
+	iso.type = Constants.TILE_TYPE.ROAD
+	Sim.recompute_simulation_fields(nav_city)
+	rend._refresh_nav_caches(nav_city)
+	_assert(rend._cached_roads.size() > rend._cached_connected_roads.size(), "isolated road excluded from _cached_connected_roads")
+
 	rend.free()
 
 	if _failed:

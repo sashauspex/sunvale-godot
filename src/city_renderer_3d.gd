@@ -116,7 +116,11 @@ var _transit_states: Array = []
 var people: Array = []
 var _people_nodes: Array = []
 var _cached_roads: Array = []
+var _cached_connected_roads: Array = []
 var _cached_walkways: Array = []
+var _world_h_cache: float = float(Constants.GRID_HEIGHT) * TILE_SIZE
+var _campfire_flames: Array = []
+var _campfire_smoke: Array = []
 var _rng := RandomNumberGenerator.new()
 
 # Cached materials
@@ -997,6 +1001,29 @@ func _setup_birds() -> void:
 		})
 
 
+static func extend_river_path(raw_path: Array, pad_z: float = 3.6) -> Array:
+	if raw_path.size() < 2:
+		return raw_path.duplicate()
+	var out: Array = []
+	var p0: Vector3 = raw_path[0]
+	var p1: Vector3 = raw_path[1]
+	var d_start: Vector3 = p0 - p1
+	var start_scale: float = pad_z / maxf(0.1, absf(d_start.z))
+	out.append(p0 + d_start * start_scale)
+	for pt in raw_path:
+		out.append(pt)
+	var pn: Vector3 = raw_path[raw_path.size() - 1]
+	var pp: Vector3 = raw_path[raw_path.size() - 2]
+	var d_end: Vector3 = pn - pp
+	var end_scale: float = pad_z / maxf(0.1, absf(d_end.z))
+	out.append(pn + d_end * end_scale)
+	return out
+
+
+static func is_river_boat_visible(z: float, world_h: float) -> bool:
+	return z >= -0.6 and z <= world_h + 0.6
+
+
 func _build_river_boats(city: Dictionary) -> void:
 	if boats_root == null:
 		return
@@ -1007,6 +1034,7 @@ func _build_river_boats(city: Dictionary) -> void:
 
 	var w: int = int(city.width)
 	var h: int = int(city.height)
+	var raw_path: Array = []
 	for y in range(h):
 		var sum_x: float = 0.0
 		var cnt: int = 0
@@ -1017,10 +1045,11 @@ func _build_river_boats(city: Dictionary) -> void:
 				cnt += 1
 		if cnt > 0:
 			var avg_x: float = sum_x / float(cnt)
-			_river_path.append(Vector3((avg_x + 0.5) * TILE_SIZE, -0.10, (float(y) + 0.5) * TILE_SIZE))
+			raw_path.append(Vector3((avg_x + 0.5) * TILE_SIZE, -0.10, (float(y) + 0.5) * TILE_SIZE))
 
-	if _river_path.size() < 3:
+	if raw_path.size() < 3:
 		return
+	_river_path = extend_river_path(raw_path, 3.6)
 
 	var hull_colors := [Color("#6e4933"), Color("#5c4435"), Color("#755842")]
 	var cargo_mat := _get_mat("boat_cargo", Color("#c2b090"), 0.88)
@@ -1039,7 +1068,7 @@ func _build_river_boats(city: Dictionary) -> void:
 		_river_boats.append({
 			"node": boat,
 			"t": float(bi) / 3.0,
-			"speed": 0.045 + float(bi % 2) * 0.015,
+			"speed": 0.042 + float(bi % 2) * 0.012,
 			"phase": float(bi) * 2.1,
 		})
 
@@ -1331,7 +1360,9 @@ func rebuild_city(city: Dictionary) -> void:
 	people.clear()
 	_people_nodes.clear()
 	_cached_roads.clear()
+	_cached_connected_roads.clear()
 	_cached_walkways.clear()
+	_world_h_cache = float(city.height) * TILE_SIZE
 
 	if scaffolds_root != null:
 		for c in scaffolds_root.get_children():
@@ -1348,6 +1379,8 @@ func rebuild_city(city: Dictionary) -> void:
 	_fountain_jets.clear()
 	_alert_beacons.clear()
 	_house_smoke_puffs.clear()
+	_campfire_flames.clear()
+	_campfire_smoke.clear()
 	_season_garlands.clear()
 	_story_boat = null
 
@@ -1505,6 +1538,33 @@ func _build_diorama_base(city: Dictionary) -> void:
 		_add_prism_roof(diorama_root, Vector3(0.85, 0.52, 1.05), Vector3(1.5, 0.26, tent_z), canvas_mat, deg_to_rad(18.0))
 		_add_box(diorama_root, Vector3(0.32, 0.20, 0.24), Vector3(2.3, 0.10, tent_z + 0.25), wood_mat)
 
+		# Cozy campfire ring + flickering amber flame + gentle smoke wisps
+		var fire_pos := Vector3(2.05, 0.0, tent_z - 0.55)
+		var stone_f_mat := _get_textured_mat("camp_stone", Color("#7c7870"), "stone", 0.90, 0.0, 1.0, 0.4)
+		for fi in range(6):
+			var fa: float = float(fi) * TAU / 6.0
+			_add_sphere(diorama_root, 0.055, fire_pos + Vector3(cos(fa) * 0.16, 0.03, sin(fa) * 0.16), stone_f_mat, Vector3(1.1, 0.7, 1.0))
+		var log_a := _add_box(diorama_root, Vector3(0.28, 0.045, 0.045), fire_pos + Vector3(0.0, 0.035, 0.0), wood_mat, deg_to_rad(28.0))
+		log_a.rotation.z = deg_to_rad(6.0)
+		_add_box(diorama_root, Vector3(0.28, 0.045, 0.045), fire_pos + Vector3(0.0, 0.035, 0.0), wood_mat, deg_to_rad(-34.0))
+		var flame_mat: StandardMaterial3D
+		if _mat_cache.has("campfire_flame"):
+			flame_mat = _mat_cache["campfire_flame"]
+		else:
+			flame_mat = StandardMaterial3D.new()
+			flame_mat.albedo_color = Color("#e09848")
+			flame_mat.emission_enabled = true
+			flame_mat.emission = Color("#df8e3a")
+			flame_mat.emission_energy_multiplier = 2.0
+			flame_mat.roughness = 0.5
+			_mat_cache["campfire_flame"] = flame_mat
+		var flame := _add_cyl(diorama_root, 0.015, 0.085, 0.22, fire_pos + Vector3(0.0, 0.12, 0.0), flame_mat, 6)
+		_campfire_flames.append({"node": flame, "base_y": 0.12, "phase": 0.0})
+		_add_lamp_pool(diorama_root, fire_pos + Vector3(0.0, 0.025, 0.0), 1.35)
+		for ci in range(2):
+			var cpuff := _add_sphere(diorama_root, 0.055, fire_pos + Vector3(0.0, 0.30, 0.0), _house_smoke_mat)
+			_campfire_smoke.append({"node": cpuff, "origin": fire_pos + Vector3(0.0, 0.30, 0.0), "phase": float(ci) * 0.5})
+
 		# Place wooden pier + bobbing settler boat one tile south of main road row cy
 		# so players can extend a bridge east along cy without clipping the pier.
 		var pier_row: int = mini(int(city.height) - 1, cy + 1)
@@ -1519,6 +1579,11 @@ func _build_diorama_base(city: Dictionary) -> void:
 				_add_cyl(diorama_root, 0.05, 0.05, 0.42, Vector3(bx - 1.1, -0.10, bz + 0.25), wood_mat, 6)
 				_add_cyl(diorama_root, 0.05, 0.05, 0.42, Vector3(bx - 0.2, -0.10, bz - 0.25), wood_mat, 6)
 				_add_cyl(diorama_root, 0.05, 0.05, 0.42, Vector3(bx - 0.2, -0.10, bz + 0.25), wood_mat, 6)
+				# Mooring lantern post on the end of the pier
+				var p_pole_mat := _get_mat("lamp_pole", Color("#3a3d42"), 0.55, 0.45)
+				_add_cyl(diorama_root, 0.022, 0.028, 0.58, Vector3(bx - 0.20, 0.37, bz + 0.25), p_pole_mat, 6)
+				_add_sphere(diorama_root, 0.055, Vector3(bx - 0.20, 0.68, bz + 0.25), _lamp_bulb_mat)
+				_add_lamp_pool(diorama_root, Vector3(bx - 0.20, 0.105, bz + 0.25), 0.95)
 				# Settler boat bobbing next to the pier
 				var boat := Node3D.new()
 				boat.position = Vector3(bx + 0.35, -0.06, bz)
@@ -1578,6 +1643,7 @@ func _compute_tile_sig(city: Dictionary, x: int, y: int) -> String:
 
 func _refresh_nav_caches(city: Dictionary) -> void:
 	_cached_roads.clear()
+	_cached_connected_roads.clear()
 	_cached_walkways.clear()
 	var w: int = int(city.width)
 	var h: int = int(city.height)
@@ -1587,6 +1653,7 @@ func _refresh_nav_caches(city: Dictionary) -> void:
 			if CityState.is_road_like(t):
 				_cached_roads.append(t)
 				if bool(t.connected):
+					_cached_connected_roads.append(t)
 					_cached_walkways.append(t)
 			elif t.type == Constants.TILE_TYPE.PARK:
 				_cached_walkways.append(t)
@@ -2254,6 +2321,14 @@ func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: 
 			_add_box(root, Vector3(0.06, 0.06, TILE_SIZE - 0.12), Vector3(road_w * 0.5 + 0.10, base_y + 0.12, 0.0), rail_mat)
 			for pz in [-0.82, 0.0, 0.82]:
 				_add_box(root, Vector3(0.11, 0.30, 0.11), Vector3(road_w * 0.5 + 0.10, base_y + 0.15, pz), post_mat)
+		# Warm bridge lantern posts on alternating spans for sunset river reflections
+		if (x + y) % 2 == 0:
+			var bpole_mat := _get_mat("lamp_pole", Color("#3a3d42"), 0.55, 0.45)
+			var b_off: float = road_w * 0.5 + 0.10
+			var bl_pos := Vector3(0.0, base_y + 0.30, -b_off) if not n else (Vector3(0.0, base_y + 0.30, b_off) if not s else Vector3(-b_off, base_y + 0.30, 0.0))
+			_add_cyl(root, 0.020, 0.026, 0.48, bl_pos + Vector3(0.0, 0.24, 0.0), bpole_mat, 6)
+			_add_sphere(root, 0.052, bl_pos + Vector3(0.0, 0.50, 0.0), _lamp_bulb_mat)
+			_add_lamp_pool(root, Vector3(bl_pos.x, base_y + 0.078, bl_pos.z), 0.95)
 
 
 func _build_zone_plot_frame(root: Node3D, color: Color, key: String) -> void:
@@ -2808,10 +2883,9 @@ func _create_car_node(col: Color) -> Node3D:
 
 
 func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
-	var roads: Array = _cached_roads
-	if roads.is_empty():
+	if _cached_roads.is_empty():
 		_refresh_nav_caches(city)
-		roads = _cached_roads
+	var roads: Array = _cached_connected_roads if not _cached_connected_roads.is_empty() else _cached_roads
 
 	if roads.is_empty():
 		cars.clear()
@@ -2877,7 +2951,11 @@ func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
 			car.progress = 0.0
 			car["exiting"] = false
 			continue
-		if not is_exiting and not is_entering_west and not CityState.is_road_like(tgt_check):
+		if is_entering_west and oc2 != null and not CityState.is_road_like(tgt_check):
+			# Keep heading toward the gateway tile if (oc2.x + 1, oc2.y) was bulldozed mid-entry
+			car.tx = int(oc2.x)
+			car.ty = int(oc2.y)
+		elif not is_exiting and not is_entering_west and not CityState.is_road_like(tgt_check):
 			var nbs_fix := _get_road_neighbors(city, int(car.x), int(car.y))
 			var nxt_fix: Dictionary = nbs_fix[_rng.randi_range(0, nbs_fix.size() - 1)] if not nbs_fix.is_empty() else tile
 			car.tx = int(nxt_fix.x)
@@ -3134,7 +3212,26 @@ func update_animations(dt: float, paused: bool, time_sec: float) -> void:
 		_story_boat.position.y = _boat_base_y + sin(time_sec * 1.6) * 0.035
 		_story_boat.rotation.z = sin(time_sec * 1.1) * 0.06
 
-	# Sailing river boats gliding smoothly downstream along river centerline
+	# Cozy story campfire flame flicker & rising smoke wisps
+	for cf in _campfire_flames:
+		var fn: Node3D = cf.node
+		if is_instance_valid(fn):
+			var flk: float = 0.88 + sin(time_sec * 11.5) * 0.14 + cos(time_sec * 17.3) * 0.08
+			fn.scale = Vector3(1.0 + (flk - 1.0) * 0.35, flk, 1.0 + (flk - 1.0) * 0.35)
+			fn.position.y = float(cf.base_y) + (flk - 1.0) * 0.04
+	for cs in _campfire_smoke:
+		var csn: MeshInstance3D = cs.node as MeshInstance3D
+		if csn != null and is_instance_valid(csn):
+			var cp: float = fmod(time_sec * 0.34 + float(cs.phase), 1.0)
+			var corig: Vector3 = cs.origin
+			csn.position = corig + Vector3(cp * 0.28, cp * 0.65, -cp * 0.16)
+			var cfade: float = 1.0 - maxf(0.0, (cp - 0.65) / 0.35) * 0.60
+			csn.scale = Vector3.ONE * maxf(0.08, (0.50 + cp * 1.05) * cfade)
+			if not _house_smoke_stage_mats.is_empty():
+				var c_idx: int = 0 if cp < 0.35 else (1 if cp < 0.72 else 2)
+				csn.material_override = _house_smoke_stage_mats[c_idx]
+
+	# Sailing river boats gliding smoothly downstream along extended river centerline
 	if _river_path.size() >= 3:
 		var seg_count: int = _river_path.size() - 1
 		for rb in _river_boats:
@@ -3149,6 +3246,7 @@ func update_animations(dt: float, paused: bool, time_sec: float) -> void:
 			var p0: Vector3 = _river_path[i0]
 			var p1: Vector3 = _river_path[i0 + 1]
 			var bpos := p0.lerp(p1, frac)
+			bnode.visible = is_river_boat_visible(bpos.z, _world_h_cache)
 			bpos.y += sin(time_sec * 2.2 + float(rb.phase)) * 0.018
 			bnode.position = bpos
 			bnode.rotation.y = atan2(p1.x - p0.x, p1.z - p0.z)
