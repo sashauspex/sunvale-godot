@@ -936,6 +936,7 @@ func _setup_ambient_particles() -> void:
 	_ambient_particles_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	p_mesh.material = _ambient_particles_mat
 	_ambient_particles.mesh = p_mesh
+	_ambient_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_ambient_particles)
 
 
@@ -1163,6 +1164,7 @@ func trigger_milestone_fireworks(city: Dictionary) -> void:
 		sp_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		sp_mesh.material = sp_mat
 		cp.mesh = sp_mesh
+		cp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		cp.emitting = false
 		fx_root.add_child(cp)
 		_firework_bursts.append({
@@ -1196,6 +1198,7 @@ func spawn_build_puff(x: int, y: int, is_bulldoze: bool = false) -> void:
 	pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	pm.material = pmat
 	cp.mesh = pm
+	cp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	cp.emitting = false
 	fx_root.add_child(cp)
 	_firework_bursts.append({
@@ -1519,25 +1522,36 @@ func _build_diorama_base(city: Dictionary) -> void:
 			var px: float = -6.0 - float(pi) * 6.8
 			_build_pine_tree(diorama_root, Vector3(px, -0.1, road_z - 2.4 - float(pi % 2) * 0.9), 1.32, pi)
 			_build_pine_tree(diorama_root, Vector3(px - 2.8, -0.1, road_z + 2.4 + float((pi + 1) % 2) * 0.8), 1.24, pi + 2)
-		# Sign post + timber-framed board + raised label + warm gateway lantern
-		var post_mat := _get_mat("sign_post", Color("#6e6259"), 0.7)
+		# Twin-post stone-timber gateway portal spanning the highway cleanly without intruding on (0, cy-1)
+		var gw := get_gateway_gantry_layout()
+		var post_mat := _get_mat("sign_post", Color("#6e6259"), 0.72)
+		var base_mat := _get_textured_mat("gateway_base_stone", Color("#9a8f80"), "stone", 0.86, 0.0, 1.2, 0.38)
 		var board_mat := _get_mat("sign_board", Color("#2e5e4e"), 0.55)
 		var cap_mat := _get_mat("sign_cap", Color("#c2a878"), 0.6)
-		_add_cyl(diorama_root, 0.05, 0.055, 1.72, Vector3(0.55, 0.86, road_z - 1.32), post_mat, 8)
-		_add_box(diorama_root, Vector3(0.08, 0.58, 2.45), Vector3(0.55, 1.64, road_z - 1.32), board_mat)
-		_add_box(diorama_root, Vector3(0.11, 0.06, 2.55), Vector3(0.55, 1.95, road_z - 1.32), cap_mat)
+		var gx: float = float(gw.x)
+		var gz_off: float = float(gw.post_offset_z)
+		var by: float = float(gw.board_y)
+		var bh: float = float(gw.board_height)
+		var bw: float = float(gw.board_width_z)
+		for side in [-1.0, 1.0]:
+			var pz: float = road_z + side * gz_off
+			_add_box(diorama_root, Vector3(0.24, 0.24, 0.24), Vector3(gx, 0.12, pz), base_mat)
+			_add_cyl(diorama_root, 0.048, 0.058, 1.88, Vector3(gx, 1.08, pz), post_mat, 8)
+		_add_box(diorama_root, Vector3(0.11, 0.08, gz_off * 2.0 + 0.18), Vector3(gx, by + bh * 0.5 + 0.06, road_z), cap_mat)
+		_add_box(diorama_root, Vector3(0.08, bh, bw), Vector3(gx, by, road_z), board_mat)
+		_add_box(diorama_root, Vector3(0.10, 0.05, bw + 0.10), Vector3(gx, by - bh * 0.5 - 0.02, road_z), cap_mat)
 		var label := Label3D.new()
 		label.text = "\u2190 Внешний мир"
 		if ThemeDB.fallback_font != null:
 			label.font = ThemeDB.fallback_font
 		label.font_size = 96
-		label.pixel_size = 0.0040
+		label.pixel_size = 0.0038
 		label.modulate = Color("#f5f1e6")
 		label.outline_size = 10
 		label.outline_modulate = Color(0.08, 0.12, 0.10, 0.72)
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		label.no_depth_test = true
-		label.position = Vector3(0.55, 2.28, road_z - 1.32)
+		label.position = Vector3(gx, by + bh * 0.5 + 0.42, road_z)
 		diorama_root.add_child(label)
 		var gw_pole_mat := _get_mat("lamp_pole", Color("#3a3d42"), 0.55, 0.45)
 		_add_cyl(diorama_root, 0.025, 0.035, 1.10, Vector3(-0.35, 0.55, road_z + 1.18), gw_pole_mat, 6)
@@ -1895,6 +1909,27 @@ static func get_stop_shelter_layout(tier: int) -> Dictionary:
 static func get_transit_lane_offset(kind: String) -> float:
 	# Trams run centered directly over the inlaid center steel rails (±0.16); buses use right lane
 	return 0.0 if kind == "tram" else 0.28
+
+
+static func get_gateway_gantry_layout() -> Dictionary:
+	return {
+		"x": 0.45,
+		"post_offset_z": 1.04,
+		"board_width_z": 1.96,
+		"board_height": 0.50,
+		"board_y": 1.66,
+	}
+
+
+static func get_sidewalk_offset(tile: Variant) -> float:
+	if not CityState.is_road_like(tile):
+		return 0.14
+	var p_tier: int = Transit.get_road_tier(tile)
+	var rw_p: float = 1.06 if p_tier == 0 else (1.38 if p_tier == 1 else 1.66)
+	if tile.type == Constants.TILE_TYPE.BRIDGE:
+		# Keep pedestrians comfortably inside bridge balustrades (rail center = rw_p * 0.5 + 0.10)
+		return maxf(0.42, rw_p * 0.5 - 0.04)
+	return minf(0.90, rw_p * 0.5 + 0.07)
 
 
 static func get_road_facing_yaw(city: Dictionary, x: int, y: int) -> float:
@@ -2627,6 +2662,10 @@ func _build_commercial(root: Node3D, tile: Dictionary) -> void:
 		_add_box(root, Vector3(0.42, 0.32, 0.03), Vector3(-0.42, 0.34, 0.65), win_mat)
 		_add_box(root, Vector3(0.42, 0.32, 0.03), Vector3(0.42, 0.34, 0.65), win_mat)
 		_add_box(root, Vector3(0.42, 0.26, 0.03), Vector3(0.0, 0.46, -0.65), win_mat)
+		# Side display windows for complete 360° facades
+		for sx_w in [-0.715, 0.715]:
+			_add_box(root, Vector3(0.03, 0.28, 0.36), Vector3(sx_w, 0.38, -0.18), win_mat)
+			_add_box(root, Vector3(0.03, 0.28, 0.28), Vector3(sx_w, 0.38, 0.28), win_mat)
 		# Sidewalk planter boxes & chalkboard A-frame sign
 		_add_box(root, Vector3(0.34, 0.12, 0.18), Vector3(0.46, 0.08, 0.78), timber_mat)
 		_add_sphere(root, 0.085, Vector3(0.38, 0.17, 0.78), bush_mat)
@@ -2785,6 +2824,7 @@ func _build_park(root: Node3D, tile: Dictionary) -> void:
 	sm.rings = 3
 	sm.material = jet_mat
 	spray.mesh = sm
+	spray.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(spray)
 
 	# 4 corner raised stone flower planters around fountain
@@ -2939,12 +2979,18 @@ func _create_car_node(col: Color) -> Node3D:
 	var car := Node3D.new()
 	var body_mat := _get_mat("car_body_%s" % col.to_html(false), col, 0.38, 0.15)
 	var glass_mat := _get_mat("car_cabin", Color("#1e293b"), 0.25, 0.3)
-	_add_box(car, Vector3(0.24, 0.12, 0.42), Vector3(0.0, 0.08, 0.0), body_mat)
-	_add_box(car, Vector3(0.18, 0.09, 0.22), Vector3(0.0, 0.17, -0.02), glass_mat)
-	_add_box(car, Vector3(0.06, 0.05, 0.03), Vector3(-0.07, 0.09, 0.22), _headlight_mat)
-	_add_box(car, Vector3(0.06, 0.05, 0.03), Vector3(0.07, 0.09, 0.22), _headlight_mat)
-	_add_box(car, Vector3(0.06, 0.04, 0.025), Vector3(-0.07, 0.09, -0.215), _taillight_mat)
-	_add_box(car, Vector3(0.06, 0.04, 0.025), Vector3(0.07, 0.09, -0.215), _taillight_mat)
+	var tire_mat := _get_mat("veh_tire", Color("#26282c"), 0.88)
+	for wx in [-0.115, 0.115]:
+		for wz in [-0.13, 0.13]:
+			var wh := _add_cyl(car, 0.042, 0.042, 0.036, Vector3(wx, 0.042, wz), tire_mat, 8)
+			wh.rotation.z = PI * 0.5
+			wh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_add_box(car, Vector3(0.24, 0.11, 0.42), Vector3(0.0, 0.095, 0.0), body_mat)
+	_add_box(car, Vector3(0.18, 0.09, 0.22), Vector3(0.0, 0.185, -0.02), glass_mat)
+	_add_box(car, Vector3(0.06, 0.045, 0.03), Vector3(-0.07, 0.10, 0.22), _headlight_mat)
+	_add_box(car, Vector3(0.06, 0.045, 0.03), Vector3(0.07, 0.10, 0.22), _headlight_mat)
+	_add_box(car, Vector3(0.06, 0.04, 0.025), Vector3(-0.07, 0.10, -0.215), _taillight_mat)
+	_add_box(car, Vector3(0.06, 0.04, 0.025), Vector3(0.07, 0.10, -0.215), _taillight_mat)
 	return car
 
 
@@ -3213,11 +3259,7 @@ func sync_people(city: Dictionary, dt: float, paused: bool, time_sec: float) -> 
 		var dir := p1 - p0
 		if dir.length_squared() > 0.001:
 			pnode.rotation.y = atan2(dir.x, dir.z)
-			var sidewalk_off: float = 0.14
-			if CityState.is_road_like(tile):
-				var p_tier: int = Transit.get_road_tier(tile)
-				var rw_p: float = 1.06 if p_tier == 0 else (1.38 if p_tier == 1 else 1.66)
-				sidewalk_off = minf(0.90, rw_p * 0.5 + 0.07)
+			var sidewalk_off: float = get_sidewalk_offset(tile)
 			var perp := Vector3(-dir.z, 0.0, dir.x).normalized() * sidewalk_off * float(p.side)
 			pos += perp
 		pnode.position = pos
@@ -3581,25 +3623,35 @@ func _create_transit_vehicle_node(kind: String) -> Node3D:
 	var metal_mat := _get_mat("tram_rail_steel", Color("#6c737c"), 0.45, 0.65)
 	var width: float = 0.34 if is_tram else 0.30
 	var length: float = 0.92 if is_tram else 0.66
-	_add_box(veh, Vector3(width, 0.20, length), Vector3(0.0, 0.15, 0.0), body_mat)
-	_add_box(veh, Vector3(width + 0.01, 0.06, length - 0.08), Vector3(0.0, 0.19, 0.0), glass_mat)
-	_add_box(veh, Vector3(width + 0.015, 0.025, length + 0.01), Vector3(0.0, 0.115, 0.0), trim_mat)
-	_add_box(veh, Vector3(width - 0.02, 0.04, length - 0.04), Vector3(0.0, 0.27, 0.0), trim_mat)
+	var tire_mat := _get_mat("veh_tire", Color("#26282c"), 0.88)
+	var wheel_mat: StandardMaterial3D = metal_mat if is_tram else tire_mat
+	var wheel_r: float = 0.044 if is_tram else 0.052
+	var wheel_x: float = 0.16 if is_tram else (width * 0.5 - 0.01)
+	var wheel_zs := [-0.28, 0.28] if is_tram else [-0.20, 0.20]
+	for wx in [-wheel_x, wheel_x]:
+		for wz in wheel_zs:
+			var wh := _add_cyl(veh, wheel_r, wheel_r, 0.042, Vector3(wx, wheel_r, wz), wheel_mat, 8)
+			wh.rotation.z = PI * 0.5
+			wh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_add_box(veh, Vector3(width, 0.20, length), Vector3(0.0, 0.16, 0.0), body_mat)
+	_add_box(veh, Vector3(width + 0.01, 0.06, length - 0.08), Vector3(0.0, 0.20, 0.0), glass_mat)
+	_add_box(veh, Vector3(width + 0.015, 0.025, length + 0.01), Vector3(0.0, 0.125, 0.0), trim_mat)
+	_add_box(veh, Vector3(width - 0.02, 0.04, length - 0.04), Vector3(0.0, 0.28, 0.0), trim_mat)
 	if is_tram:
 		# Overhead pantograph bow and warm front destination signboard
-		var p1 := _add_box(veh, Vector3(0.025, 0.18, 0.025), Vector3(0.0, 0.36, -0.08), metal_mat)
+		var p1 := _add_box(veh, Vector3(0.025, 0.18, 0.025), Vector3(0.0, 0.37, -0.08), metal_mat)
 		p1.rotation.x = deg_to_rad(28.0)
-		var p2 := _add_box(veh, Vector3(0.025, 0.18, 0.025), Vector3(0.0, 0.36, 0.08), metal_mat)
+		var p2 := _add_box(veh, Vector3(0.025, 0.18, 0.025), Vector3(0.0, 0.37, 0.08), metal_mat)
 		p2.rotation.x = deg_to_rad(-28.0)
-		_add_box(veh, Vector3(0.22, 0.025, 0.03), Vector3(0.0, 0.45, 0.0), metal_mat)
-		_add_box(veh, Vector3(0.18, 0.035, 0.025), Vector3(0.0, 0.245, length * 0.5 + 0.008), _headlight_mat)
+		_add_box(veh, Vector3(0.22, 0.025, 0.03), Vector3(0.0, 0.46, 0.0), metal_mat)
+		_add_box(veh, Vector3(0.18, 0.035, 0.025), Vector3(0.0, 0.255, length * 0.5 + 0.008), _headlight_mat)
 	else:
 		# Compact rooftop AC pod for buses
-		_add_box(veh, Vector3(0.18, 0.045, 0.24), Vector3(0.0, 0.305, -0.04), trim_mat)
-	_add_box(veh, Vector3(0.07, 0.05, 0.03), Vector3(-0.09, 0.10, length * 0.5 + 0.01), _headlight_mat)
-	_add_box(veh, Vector3(0.07, 0.05, 0.03), Vector3(0.09, 0.10, length * 0.5 + 0.01), _headlight_mat)
-	_add_box(veh, Vector3(0.07, 0.04, 0.025), Vector3(-0.09, 0.10, -length * 0.5 - 0.01), _taillight_mat)
-	_add_box(veh, Vector3(0.07, 0.04, 0.025), Vector3(0.09, 0.10, -length * 0.5 - 0.01), _taillight_mat)
+		_add_box(veh, Vector3(0.18, 0.045, 0.24), Vector3(0.0, 0.315, -0.04), trim_mat)
+	_add_box(veh, Vector3(0.07, 0.05, 0.03), Vector3(-0.09, 0.11, length * 0.5 + 0.01), _headlight_mat)
+	_add_box(veh, Vector3(0.07, 0.05, 0.03), Vector3(0.09, 0.11, length * 0.5 + 0.01), _headlight_mat)
+	_add_box(veh, Vector3(0.07, 0.04, 0.025), Vector3(-0.09, 0.11, -length * 0.5 - 0.01), _taillight_mat)
+	_add_box(veh, Vector3(0.07, 0.04, 0.025), Vector3(0.09, 0.11, -length * 0.5 - 0.01), _taillight_mat)
 	return veh
 
 
@@ -3645,14 +3697,14 @@ func sync_transit_vehicles(city: Dictionary, dt: float, paused: bool) -> void:
 				st.seg = seg
 		var a: Vector2i = path[seg]
 		var b: Vector2i = path[(seg + 1) % path.size()]
-		var p0 := Vector3((float(a.x) + 0.5) * TILE_SIZE, 0.08, (float(a.y) + 0.5) * TILE_SIZE)
-		var p1 := Vector3((float(b.x) + 0.5) * TILE_SIZE, 0.08, (float(b.y) + 0.5) * TILE_SIZE)
+		var p0 := Vector3((float(a.x) + 0.5) * TILE_SIZE, 0.06, (float(a.y) + 0.5) * TILE_SIZE)
+		var p1 := Vector3((float(b.x) + 0.5) * TILE_SIZE, 0.06, (float(b.y) + 0.5) * TILE_SIZE)
 		var ta: Variant = CityState.get_tile(city, a.x, a.y)
 		var tb: Variant = CityState.get_tile(city, b.x, b.y)
 		if ta != null and ta.type == Constants.TILE_TYPE.BRIDGE:
-			p0.y = 0.24
+			p0.y = 0.22
 		if tb != null and tb.type == Constants.TILE_TYPE.BRIDGE:
-			p1.y = 0.24
+			p1.y = 0.22
 		var vn: Node3D = _transit_nodes[i]
 		vn.visible = true
 		var dir := p1 - p0
