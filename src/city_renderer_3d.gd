@@ -1476,6 +1476,8 @@ func _build_diorama_base(city: Dictionary) -> void:
 		_add_box(diorama_root, Vector3(0.11, 0.06, 2.55), Vector3(0.55, 1.95, road_z - 1.32), cap_mat)
 		var label := Label3D.new()
 		label.text = "\u2190 Внешний мир"
+		if ThemeDB.fallback_font != null:
+			label.font = ThemeDB.fallback_font
 		label.font_size = 96
 		label.pixel_size = 0.0040
 		label.modulate = Color("#f5f1e6")
@@ -1751,6 +1753,25 @@ func _add_lamp_pool(parent: Node3D, pos: Vector3, diameter: float = 1.15) -> Mes
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
 	return mi
+
+
+static func get_crosswalk_layout(tier: int) -> Dictionary:
+	var road_w: float = 1.06 if tier == 0 else (1.38 if tier == 1 else 1.66)
+	var bar_len: float = 0.22 if tier == 0 else (0.20 if tier == 1 else 0.16)
+	var offset: float = 0.65 if tier == 0 else (0.81 if tier == 1 else 0.91)
+	return {"offset": offset, "bar_len": bar_len, "bar_span": road_w * 0.76}
+
+
+static func get_stop_shelter_layout(tier: int) -> Dictionary:
+	var road_w: float = 1.06 if tier == 0 else (1.38 if tier == 1 else 1.66)
+	var depth: float = 0.15 if tier >= 2 else 0.24
+	var offset: float = 0.91 if tier >= 2 else minf(0.84, road_w * 0.5 + 0.12)
+	return {"offset": offset, "depth": depth}
+
+
+static func get_transit_lane_offset(kind: String) -> float:
+	# Trams run centered directly over the inlaid center steel rails (±0.16); buses use right lane
+	return 0.0 if kind == "tram" else 0.28
 
 
 static func get_road_facing_yaw(city: Dictionary, x: int, y: int) -> float:
@@ -2133,19 +2154,21 @@ func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: 
 	var deg: int = (1 if n else 0) + (1 if e else 0) + (1 if s else 0) + (1 if w else 0)
 	if not is_bridge and deg >= 3:
 		var xwalk_mat := _get_mat("road_crosswalk", Color("#dfd7c3"), 0.72)
-		var bar_span: float = road_w * 0.76
+		var cw := get_crosswalk_layout(tier)
+		var bar_span: float = float(cw.bar_span)
 		var bar_step: float = bar_span / 3.0
-		var cw_off: float = minf(0.84, road_w * 0.5 + 0.12)
+		var cw_off: float = float(cw.offset)
+		var bar_len: float = float(cw.bar_len)
 		for ci in range(4):
 			var off_c: float = -bar_span * 0.5 + float(ci) * bar_step
 			if n:
-				_add_box(root, Vector3(0.09, 0.012, 0.22), Vector3(off_c, base_y + 0.066, -cw_off), xwalk_mat)
+				_add_box(root, Vector3(0.09, 0.012, bar_len), Vector3(off_c, base_y + 0.066, -cw_off), xwalk_mat)
 			if s:
-				_add_box(root, Vector3(0.09, 0.012, 0.22), Vector3(off_c, base_y + 0.066, cw_off), xwalk_mat)
+				_add_box(root, Vector3(0.09, 0.012, bar_len), Vector3(off_c, base_y + 0.066, cw_off), xwalk_mat)
 			if w:
-				_add_box(root, Vector3(0.22, 0.012, 0.09), Vector3(-cw_off, base_y + 0.066, off_c), xwalk_mat)
+				_add_box(root, Vector3(bar_len, 0.012, 0.09), Vector3(-cw_off, base_y + 0.066, off_c), xwalk_mat)
 			if e:
-				_add_box(root, Vector3(0.22, 0.012, 0.09), Vector3(cw_off, base_y + 0.066, off_c), xwalk_mat)
+				_add_box(root, Vector3(bar_len, 0.012, 0.09), Vector3(cw_off, base_y + 0.066, off_c), xwalk_mat)
 
 	# Subtle inlaid steel tram rail tracks along active tram routes
 	if _tram_rail_tiles.has("%d,%d" % [x, y]):
@@ -2176,7 +2199,9 @@ func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: 
 		var stop_roof_col: Color = Color("#4d7a64") if stop_kind == "bus" else Color("#526d8a")
 		var stop_roof_mat := _get_mat("stop_roof_%s" % stop_kind, stop_roof_col, 0.55)
 		var stop_pole_mat := _get_mat("lamp_pole", Color("#3a3d42"), 0.55, 0.45)
-		var s_off: float = minf(0.84, road_w * 0.5 + 0.08)
+		var sl := get_stop_shelter_layout(tier)
+		var s_off: float = float(sl.offset)
+		var s_depth: float = float(sl.depth)
 		var shelter := Node3D.new()
 		if not n:
 			shelter.position = Vector3(0.0, base_y, -s_off)
@@ -2192,7 +2217,7 @@ func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: 
 		root.add_child(shelter)
 		_add_cyl(shelter, 0.024, 0.024, 0.54, Vector3(-0.26, 0.27, 0.0), stop_pole_mat, 6)
 		_add_cyl(shelter, 0.024, 0.024, 0.54, Vector3(0.26, 0.27, 0.0), stop_pole_mat, 6)
-		_add_box(shelter, Vector3(0.62, 0.06, 0.24), Vector3(0.0, 0.54, 0.0), stop_roof_mat)
+		_add_box(shelter, Vector3(0.62, 0.06, s_depth), Vector3(0.0, 0.54, 0.0), stop_roof_mat)
 		_add_box(shelter, Vector3(0.08, 0.14, 0.04), Vector3(0.36, 0.62, 0.0), stop_roof_mat)
 
 	# Warm sunset streetlamps on alternating road edges
@@ -2476,10 +2501,21 @@ func _build_commercial(root: Node3D, tile: Dictionary) -> void:
 		var awn2 := _add_box(root, Vector3(1.28, 0.07, 0.30), Vector3(0.0, 0.46, 0.72), awning_mat)
 		awn2.rotation.x = deg_to_rad(20.0)
 		_add_box(root, Vector3(0.84, 0.12, 0.05), Vector3(0.0, 1.12, 0.64), trim_mat)
+		# Entrance door + doorstep
+		_add_box(root, Vector3(0.28, 0.38, 0.04), Vector3(0.0, 0.25, 0.62), timber_mat)
+		_add_box(root, Vector3(0.32, 0.04, 0.14), Vector3(0.0, 0.08, 0.68), pad_mat)
 		for row in range(2):
+			var wy2: float = 0.32 + float(row) * 0.42
 			for col in range(3):
-				_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(-0.36 + float(col) * 0.36, 0.32 + float(row) * 0.42, 0.62), win_mat)
-				_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(-0.36 + float(col) * 0.36, 0.32 + float(row) * 0.42, -0.62), win_mat)
+				if row == 0 and col == 1:
+					_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(0.0, wy2, -0.62), win_mat)
+					continue
+				_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(-0.36 + float(col) * 0.36, wy2, 0.62), win_mat)
+				_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(-0.36 + float(col) * 0.36, wy2, -0.62), win_mat)
+			for col_s2 in range(2):
+				var wz2: float = -0.26 + float(col_s2) * 0.52
+				_add_box(root, Vector3(0.03, 0.18, 0.20), Vector3(0.68, wy2, wz2), win_mat)
+				_add_box(root, Vector3(0.03, 0.18, 0.20), Vector3(-0.68, wy2, wz2), win_mat)
 	else:
 		var navy_mat := _get_textured_mat("comm_navy_pbr", Color("#44566b"), "wall", 0.52, 0.12, 2.0, 0.20)
 		var glass_mat := _get_mat("comm_glass", Color("#a8bcc4"), 0.24, 0.35)
@@ -2487,11 +2523,21 @@ func _build_commercial(root: Node3D, tile: Dictionary) -> void:
 		_add_box(root, Vector3(1.22, 0.55, 1.12), Vector3(0.0, 1.36, 0.0), blue_mat)
 		_add_box(root, Vector3(0.92, 0.18, 0.82), Vector3(0.0, 1.72, 0.0), glass_mat)
 		_add_box(root, Vector3(0.18, 0.36, 0.18), Vector3(0.0, 1.98, 0.0), trim_mat)
+		# Lobby entrance door + brass canopy
+		_add_box(root, Vector3(0.32, 0.36, 0.04), Vector3(0.0, 0.19, 0.67), glass_mat)
+		_add_box(root, Vector3(0.54, 0.06, 0.22), Vector3(0.0, 0.42, 0.76), trim_mat)
 		for row in range(3):
 			var wy: float = 0.28 + float(row) * 0.36
 			for col in range(3):
+				if row == 0 and col == 1:
+					_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(0.0, wy, -0.67), win_mat)
+					continue
 				_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(-0.38 + float(col) * 0.38, wy, 0.67), win_mat)
 				_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(-0.38 + float(col) * 0.38, wy, -0.67), win_mat)
+			for col_s3 in range(2):
+				var wz3: float = -0.28 + float(col_s3) * 0.56
+				_add_box(root, Vector3(0.03, 0.18, 0.20), Vector3(0.72, wy, wz3), win_mat)
+				_add_box(root, Vector3(0.03, 0.18, 0.20), Vector3(-0.72, wy, wz3), win_mat)
 
 
 func _build_industrial(root: Node3D, tile: Dictionary) -> void:
@@ -2535,9 +2581,14 @@ func _build_industrial(root: Node3D, tile: Dictionary) -> void:
 	_add_cyl(root, 0.045, 0.045, 0.52, Vector3(-0.84, 0.32, 0.14), pipe_mat, 8)
 	_add_box(root, Vector3(0.10, 0.09, 0.36), Vector3(-0.80, 0.54, 0.23), pipe_mat)
 
-	# Glowing factory windows
+	# Glowing factory windows (front, rear, and upper side clerestory)
 	for col in range(2):
 		_add_box(root, Vector3(0.24, 0.18, 0.03), Vector3(-0.54 + float(col) * 0.36, 0.48, 0.75), win_mat)
+		_add_box(root, Vector3(0.24, 0.18, 0.03), Vector3(-0.54 + float(col) * 0.36, 0.48, -0.635), win_mat)
+	for sw in range(2):
+		var sz_w: float = -0.26 + float(sw) * 0.52
+		_add_box(root, Vector3(0.03, 0.18, 0.24), Vector3(0.675, 0.58, sz_w), win_mat)
+		_add_box(root, Vector3(0.03, 0.16, 0.22), Vector3(-0.835, 0.62, sz_w), win_mat)
 
 	# Tapered brick smokestack + iron collar bands + animated smoke puffs
 	var stack_h: float = 1.54 if level >= 2 else 1.32
@@ -2717,6 +2768,9 @@ func _build_clinic(root: Node3D, tile: Dictionary) -> void:
 	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(0.46, 0.50, 0.69), win_mat)
 	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(-0.44, 0.50, -0.69), win_mat)
 	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(0.44, 0.50, -0.69), win_mat)
+	for cz_s in [-0.30, 0.30]:
+		_add_box(root, Vector3(0.03, 0.22, 0.22), Vector3(0.75, 0.52, cz_s), win_mat)
+		_add_box(root, Vector3(0.03, 0.22, 0.22), Vector3(-0.75, 0.52, cz_s), win_mat)
 
 	# Corner bushes
 	_add_sphere(root, 0.13, Vector3(-0.74, 0.11, 0.68), bush_mat)
@@ -3354,15 +3408,30 @@ func update_overlay(city: Dictionary, overlay_id: String) -> void:
 
 func _create_transit_vehicle_node(kind: String) -> Node3D:
 	var veh := Node3D.new()
-	var col: Color = Color("#5d846c") if kind == "bus" else Color("#526d8a")
+	var is_tram: bool = (kind == "tram")
+	var col: Color = Color("#5d846c") if not is_tram else Color("#526d8a")
 	var trim_col: Color = Color("#e8dfd0")
 	var body_mat := _get_mat("tr_body_%s" % kind, col, 0.42, 0.12)
 	var trim_mat := _get_mat("tr_trim", trim_col, 0.5)
 	var glass_mat := _get_mat("car_cabin", Color("#1e293b"), 0.25, 0.3)
-	var length: float = 0.66 if kind == "bus" else 0.92
-	_add_box(veh, Vector3(0.30, 0.20, length), Vector3(0.0, 0.15, 0.0), body_mat)
-	_add_box(veh, Vector3(0.31, 0.06, length - 0.08), Vector3(0.0, 0.19, 0.0), glass_mat)
-	_add_box(veh, Vector3(0.28, 0.04, length - 0.04), Vector3(0.0, 0.27, 0.0), trim_mat)
+	var metal_mat := _get_mat("tram_rail_steel", Color("#6c737c"), 0.45, 0.65)
+	var width: float = 0.34 if is_tram else 0.30
+	var length: float = 0.92 if is_tram else 0.66
+	_add_box(veh, Vector3(width, 0.20, length), Vector3(0.0, 0.15, 0.0), body_mat)
+	_add_box(veh, Vector3(width + 0.01, 0.06, length - 0.08), Vector3(0.0, 0.19, 0.0), glass_mat)
+	_add_box(veh, Vector3(width + 0.015, 0.025, length + 0.01), Vector3(0.0, 0.115, 0.0), trim_mat)
+	_add_box(veh, Vector3(width - 0.02, 0.04, length - 0.04), Vector3(0.0, 0.27, 0.0), trim_mat)
+	if is_tram:
+		# Overhead pantograph bow and warm front destination signboard
+		var p1 := _add_box(veh, Vector3(0.025, 0.18, 0.025), Vector3(0.0, 0.36, -0.08), metal_mat)
+		p1.rotation.x = deg_to_rad(28.0)
+		var p2 := _add_box(veh, Vector3(0.025, 0.18, 0.025), Vector3(0.0, 0.36, 0.08), metal_mat)
+		p2.rotation.x = deg_to_rad(-28.0)
+		_add_box(veh, Vector3(0.22, 0.025, 0.03), Vector3(0.0, 0.45, 0.0), metal_mat)
+		_add_box(veh, Vector3(0.18, 0.035, 0.025), Vector3(0.0, 0.245, length * 0.5 + 0.008), _headlight_mat)
+	else:
+		# Compact rooftop AC pod for buses
+		_add_box(veh, Vector3(0.18, 0.045, 0.24), Vector3(0.0, 0.305, -0.04), trim_mat)
 	_add_box(veh, Vector3(0.07, 0.05, 0.03), Vector3(-0.09, 0.10, length * 0.5 + 0.01), _headlight_mat)
 	_add_box(veh, Vector3(0.07, 0.05, 0.03), Vector3(0.09, 0.10, length * 0.5 + 0.01), _headlight_mat)
 	_add_box(veh, Vector3(0.07, 0.04, 0.025), Vector3(-0.09, 0.10, -length * 0.5 - 0.01), _taillight_mat)
@@ -3393,9 +3462,18 @@ func sync_transit_vehicles(city: Dictionary, dt: float, paused: bool) -> void:
 			(_transit_nodes[i] as Node3D).visible = false
 			continue
 		var st: Dictionary = _transit_states[i]
+		var kind_s: String = str(rt.kind)
+		if str(st.get("kind", "")) != kind_s:
+			# Route kind changed at index (e.g. bus route removed while tram remained)
+			(_transit_nodes[i] as Node3D).queue_free()
+			var rebuilt := _create_transit_vehicle_node(kind_s)
+			transit_root.add_child(rebuilt)
+			_transit_nodes[i] = rebuilt
+			st["kind"] = kind_s
+			st["lane"] = Vector3.ZERO
 		var seg: int = posmod(int(st.seg), path.size())
 		if not paused:
-			var speed: float = 0.95 if str(rt.kind) == "bus" else 1.25
+			var speed: float = 0.95 if kind_s == "bus" else 1.25
 			st.t = float(st.t) + dt * speed
 			if float(st.t) >= 1.0:
 				st.t = 0.0
@@ -3421,7 +3499,8 @@ func sync_transit_vehicles(city: Dictionary, dt: float, paused: bool) -> void:
 			cur_yaw = lerp_angle(cur_yaw, target_yaw, clampf(dt * 8.0, 0.0, 1.0)) if not paused else target_yaw
 			st["yaw"] = cur_yaw
 			vn.rotation.y = cur_yaw
-			var right_lane := Vector3(-dir.z, 0.0, dir.x).normalized() * 0.28
+			var lane_off: float = get_transit_lane_offset(kind_s)
+			var right_lane := Vector3(-dir.z, 0.0, dir.x).normalized() * lane_off
 			st["lane"] = right_lane
 			pos += right_lane
 		else:
