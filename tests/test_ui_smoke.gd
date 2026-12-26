@@ -81,6 +81,66 @@ func _init() -> void:
 	}
 	_assert(hud._growth_blocker_text(city, debt_home) == "казна в долге", "blocker: debt")
 
+	# 3. Drag cost estimator (road upgrade diff, locked bus stop, protected outside connection)
+	city.funds = 2500
+	var oc_y: int = int(city.outside_connection.y)
+	var est_upg := Sim.compute_drag_cost(city, [Vector2i(2, oc_y), Vector2i(3, oc_y)], "avenue")
+	_assert(int(est_upg.valid_count) == 2 and int(est_upg.cost) == 30 and bool(est_upg.affordable), "avenue upgrade drag diff = $30")
+	city.funds = 10
+	var est_poor := Sim.compute_drag_cost(city, [Vector2i(2, oc_y)], "highway")
+	_assert(not bool(est_poor.affordable) and int(est_poor.cost) == 35, "drag cost detects insufficient funds")
+	var est_oc := Sim.compute_drag_cost(city, [Vector2i(0, oc_y)], Constants.TOOLS.BULLDOZE)
+	_assert(int(est_oc.valid_count) == 0 and not str(est_oc.reason).is_empty(), "drag cost flags protected outside_connection")
+	var est_bus := Sim.compute_drag_cost(city, [Vector2i(2, oc_y)], "bus_stop")
+	_assert(int(est_bus.valid_count) == 0 and not str(est_bus.reason).is_empty(), "drag cost explains locked bus stop")
+
+	# 4. Modifiers formatting & HistoryChart smoke check
+	_assert(HudUI.format_modifiers_text({"modifiers": []}) == "", "empty modifiers text")
+	var mod_txt := HudUI.format_modifiers_text({"modifiers": [{"label": "Фестиваль", "happiness": 8, "months_left": 4}]})
+	_assert(mod_txt.contains("Фестиваль") and mod_txt.contains("+8") and mod_txt.contains("4 мес"), "modifiers text formatted")
+
+	var ChartScript := load("res://src/history_chart.gd")
+	var chart: Control = ChartScript.new()
+	chart.set_history([])
+	chart.set_history([{"tick": 1, "population": 24, "funds": 2500}])
+	chart.set_history([
+		{"tick": 1, "population": 24, "funds": 2500},
+		{"tick": 2, "population": 36, "funds": 2610},
+		{"tick": 3, "population": 48, "funds": 2740},
+	])
+	chart.free()
+
+	# 5. Settings ConfigFile persistence roundtrip
+	var tmp_cfg := "user://test_sunvale_settings.cfg"
+	_assert(MainScript.save_settings({"quality_level": 1, "day_cycle_enabled": false, "sound_enabled": false}, tmp_cfg), "save_settings succeeds")
+	var loaded_cfg := MainScript.load_settings(tmp_cfg)
+	_assert(int(loaded_cfg.quality_level) == 1, "loaded quality_level == 1")
+	_assert(not bool(loaded_cfg.day_cycle_enabled), "loaded day_cycle_enabled == false")
+	_assert(not bool(loaded_cfg.sound_enabled), "loaded sound_enabled == false")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_cfg))
+
+	# 6. Display stretch aspect must expand so mobile screens trigger compact HUD
+	_assert(str(ProjectSettings.get_setting("display/window/stretch/aspect", "")) == "expand", "stretch aspect is expand for mobile")
+
+	# 7. Modal mutual exclusion, road upgrade hints, pause badge, and HistoryChart happiness curve fallback
+	hud.open_modal(hud._modal_budget)
+	_assert(hud._modal_budget.visible and not hud._modal_save.visible, "open_modal shows budget")
+	hud.open_modal(hud._modal_save)
+	_assert(hud._modal_save.visible and not hud._modal_budget.visible, "open_modal closes budget when opening save")
+	hud.close_all_modals()
+	var st_road: Dictionary = CityState.get_tile(city, 2, oc_y)
+	_assert(HudUI.format_road_upgrade_hint(st_road).contains("Авеню +$15"), "street upgrade hint shows avenue diff")
+	_assert(HudUI.format_road_upgrade_hint(st_road).contains("Шоссе +$35"), "street upgrade hint shows highway diff")
+	hud.refresh(city, {"tool": "inspect", "overlay": "none", "paused": true, "sim_speed": 1, "hover_tile": null, "selected_tile": null, "preview_tiles": [], "is_painting": false, "status_msg": ""})
+	_assert(hud._cal_label.text.contains("Пауза"), "calendar label displays pause indicator")
+	var ChartScript2 := load("res://src/history_chart.gd")
+	var chart2: Control = ChartScript2.new()
+	chart2.set_history([
+		{"tick": 1, "population": 24, "funds": 2500},
+		{"tick": 2, "population": 36, "funds": 2620, "happiness": 78},
+	])
+	chart2.free()
+
 	hud.free()
 
 	if _failed:
