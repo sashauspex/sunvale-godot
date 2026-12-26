@@ -117,7 +117,7 @@ static func apply_tool(city: Dictionary, x: int, y: int, tool: String, recompute
 	elif tool == "tram_stop":
 		res = Transit.place_transit_stop(city, x, y, "tram")
 	else:
-		res = CityState.apply_tool(city, x, y, tool)
+		res = CityState.apply_tool(city, x, y, tool, recompute)
 	if recompute and bool(res.get("ok", false)) and str(res.get("action", "")) != "inspect":
 		recompute_simulation_fields(city)
 	return res
