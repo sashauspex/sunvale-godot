@@ -10,6 +10,7 @@ const AudioManager = preload("res://src/audio_manager.gd")
 const SIM_STEP_INTERVAL_SEC: float = 3.6
 const AUTOSAVE_INTERVAL_SEC: float = 15.0
 const SAVE_PATH: String = "user://sunvale_save.json"
+const SETTINGS_PATH: String = "user://sunvale_settings.cfg"
 
 var city: Dictionary
 var renderer: CityRenderer3D
@@ -19,6 +20,12 @@ var time_sec: float = 0.0
 var sim_accumulator: float = 0.0
 var autosave_accumulator: float = 0.0
 var rng := RandomNumberGenerator.new()
+
+var _prefs := {
+	"quality_level": 2,
+	"day_cycle_enabled": true,
+	"sound_enabled": true,
+}
 
 var state := {
 	"tool": Constants.TOOLS.INSPECT,
@@ -51,8 +58,31 @@ var _touch_prev_angle: float = 0.0
 var _touch_prev_center: Vector2 = Vector2.ZERO
 
 
+static func load_settings(path: String = SETTINGS_PATH) -> Dictionary:
+	var out := {
+		"quality_level": 2,
+		"day_cycle_enabled": true,
+		"sound_enabled": true,
+	}
+	var cfg := ConfigFile.new()
+	if cfg.load(path) == OK:
+		out["quality_level"] = clampi(int(cfg.get_value("graphics", "quality_level", 2)), 0, 2)
+		out["day_cycle_enabled"] = bool(cfg.get_value("graphics", "day_cycle_enabled", true))
+		out["sound_enabled"] = bool(cfg.get_value("audio", "sound_enabled", true))
+	return out
+
+
+static func save_settings(prefs: Dictionary, path: String = SETTINGS_PATH) -> bool:
+	var cfg := ConfigFile.new()
+	cfg.set_value("graphics", "quality_level", clampi(int(prefs.get("quality_level", 2)), 0, 2))
+	cfg.set_value("graphics", "day_cycle_enabled", bool(prefs.get("day_cycle_enabled", true)))
+	cfg.set_value("audio", "sound_enabled", bool(prefs.get("sound_enabled", true)))
+	return cfg.save(path) == OK
+
+
 func _ready() -> void:
 	rng.randomize()
+	_prefs = load_settings(SETTINGS_PATH)
 	var loaded: Variant = Sim.load_city_from_file(SAVE_PATH)
 	if loaded is Dictionary and not (loaded as Dictionary).is_empty():
 		city = loaded
@@ -63,17 +93,23 @@ func _ready() -> void:
 	renderer = CityRenderer3D.new()
 	renderer.name = "CityRenderer3D"
 	add_child(renderer)
-	renderer.set_quality_level(2)
+	renderer.set_quality_level(int(_prefs.quality_level))
+	renderer.set_day_cycle_enabled(bool(_prefs.day_cycle_enabled))
 	renderer.rebuild_city(city)
 	renderer.sync_season(city)
 	renderer.focus_starter_city(city)
 
 	audio = AudioManager.new()
 	add_child(audio)
+	audio.set_muted(not bool(_prefs.sound_enabled))
 
 	hud = HudUI.new()
 	add_child(hud)
 	_connect_hud_signals()
+	hud.set_quality_selection(int(_prefs.quality_level))
+	hud.set_vignette_visible(int(_prefs.quality_level) >= 1)
+	hud.set_day_cycle_selection(bool(_prefs.day_cycle_enabled))
+	hud.set_sound_selection(bool(_prefs.sound_enabled))
 	_refresh_hud()
 	_check_pending_event_pause()
 	_maybe_show_intro()
@@ -107,6 +143,8 @@ func _connect_hud_signals() -> void:
 
 
 func _on_sound_toggled(enabled: bool) -> void:
+	_prefs["sound_enabled"] = enabled
+	save_settings(_prefs, SETTINGS_PATH)
 	if audio != null:
 		audio.set_muted(not enabled)
 		if enabled:
@@ -115,6 +153,8 @@ func _on_sound_toggled(enabled: bool) -> void:
 
 
 func _on_day_cycle_toggled(enabled: bool) -> void:
+	_prefs["day_cycle_enabled"] = enabled
+	save_settings(_prefs, SETTINGS_PATH)
 	renderer.set_day_cycle_enabled(enabled)
 	_show_status("Цикл дня и заката: вкл" if enabled else "Освещение: постоянный мягкий закат")
 
@@ -146,10 +186,12 @@ func _on_new_story_requested() -> void:
 
 
 func _on_quality_changed(level: int) -> void:
-	renderer.set_quality_level(level)
-	hud.set_vignette_visible(level >= 1)
+	_prefs["quality_level"] = clampi(level, 0, 2)
+	save_settings(_prefs, SETTINGS_PATH)
+	renderer.set_quality_level(int(_prefs.quality_level))
+	hud.set_vignette_visible(int(_prefs.quality_level) >= 1)
 	var names := ["Низкое", "Среднее", "Высокое"]
-	_show_status("Качество графики: %s" % names[clampi(level, 0, 2)])
+	_show_status("Качество графики: %s" % names[int(_prefs.quality_level)])
 
 
 func _process(delta: float) -> void:
@@ -483,7 +525,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var kc: int = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
 		if kc == KEY_ESCAPE:
-			if not hud.close_all_modals():
+			var did_close := hud.close_all_modals()
+			if not did_close and not hud.has_open_modal():
 				_set_tool(Constants.TOOLS.INSPECT)
 			return
 		if modal_open:

@@ -1,0 +1,152 @@
+extends SceneTree
+
+const Constants = preload("res://src/constants.gd")
+const CityState = preload("res://src/city_state.gd")
+const Sim = preload("res://src/sim.gd")
+const CityRenderer3D = preload("res://src/city_renderer_3d.gd")
+
+var _failed: bool = false
+
+
+func _assert(cond: bool, msg: String) -> void:
+	if not cond:
+		_failed = true
+		printerr("FAIL: " + msg)
+		quit(1)
+
+
+func _init() -> void:
+	# 1. Road-facing orientation prefers connected road and maps S/E/N/W accurately
+	var city := Sim.create_city(2026, 24, 18, false)
+	# Place connected road south of (5, 8)
+	var rs: Dictionary = CityState.get_tile(city, 5, 9)
+	rs.terrain = Constants.TERRAIN.GRASS
+	rs.type = Constants.TILE_TYPE.ROAD
+	rs.connected = true
+	_assert(is_equal_approx(CityRenderer3D.get_road_facing_yaw(city, 5, 8), 0.0), "facing south road = 0")
+
+	# Disconnected east road must not override connected south road
+	var re: Dictionary = CityState.get_tile(city, 6, 8)
+	re.terrain = Constants.TERRAIN.GRASS
+	re.type = Constants.TILE_TYPE.ROAD
+	re.connected = false
+	_assert(is_equal_approx(CityRenderer3D.get_road_facing_yaw(city, 5, 8), 0.0), "prefers connected south over disconnected east")
+
+	# Only connected east road
+	rs.connected = false
+	re.connected = true
+	_assert(is_equal_approx(CityRenderer3D.get_road_facing_yaw(city, 5, 8), PI * 0.5), "facing east road = PI/2")
+
+	# Only connected north road
+	re.connected = false
+	var rn: Dictionary = CityState.get_tile(city, 5, 7)
+	rn.terrain = Constants.TERRAIN.GRASS
+	rn.type = Constants.TILE_TYPE.ROAD
+	rn.connected = true
+	_assert(is_equal_approx(CityRenderer3D.get_road_facing_yaw(city, 5, 8), PI), "facing north road = PI")
+
+	# Only connected west road
+	rn.connected = false
+	var rw: Dictionary = CityState.get_tile(city, 4, 8)
+	rw.terrain = Constants.TERRAIN.GRASS
+	rw.type = Constants.TILE_TYPE.ROAD
+	rw.connected = true
+	_assert(is_equal_approx(CityRenderer3D.get_road_facing_yaw(city, 5, 8), -PI * 0.5), "facing west road = -PI/2")
+
+	# 2. Height-aware and color-coded 3D alert beacon specs
+	var healthy := {
+		"type": Constants.TILE_TYPE.RESIDENTIAL,
+		"level": 2, "connected": true, "powered": true, "power_overload": false, "service_overloaded": false,
+	}
+	_assert(CityRenderer3D.get_alert_beacon_spec(healthy).is_empty(), "healthy zone has no beacon")
+
+	var disc := {
+		"type": Constants.TILE_TYPE.RESIDENTIAL,
+		"level": 0, "connected": false, "powered": false, "power_overload": false, "service_overloaded": false,
+	}
+	var spec_d := CityRenderer3D.get_alert_beacon_spec(disc)
+	_assert(str(spec_d.get("reason", "")) == "disconnected", "disconnected beacon reason")
+	_assert(is_equal_approx(float(spec_d.get("y", 0.0)), 0.72), "lv0 beacon height 0.72")
+
+	var brownout := {
+		"type": Constants.TILE_TYPE.COMMERCIAL,
+		"level": 3, "connected": true, "powered": false, "power_overload": true, "service_overloaded": false,
+	}
+	var spec_b := CityRenderer3D.get_alert_beacon_spec(brownout)
+	_assert(str(spec_b.get("reason", "")) == "power_overload", "brownout beacon reason")
+	_assert(float(spec_b.get("y", 0.0)) >= 2.4, "lv3 beacon clears tall commercial roof")
+
+	var unpow := {
+		"type": Constants.TILE_TYPE.INDUSTRIAL,
+		"level": 1, "connected": true, "powered": false, "power_overload": false, "service_overloaded": false,
+	}
+	_assert(str(CityRenderer3D.get_alert_beacon_spec(unpow).get("reason", "")) == "unpowered", "unpowered beacon reason")
+
+	var srv_over := {
+		"type": Constants.TILE_TYPE.POWER,
+		"level": 0, "connected": true, "powered": true, "power_overload": false, "service_overloaded": true,
+	}
+	var spec_s := CityRenderer3D.get_alert_beacon_spec(srv_over)
+	_assert(str(spec_s.get("reason", "")) == "service_overloaded", "overloaded turbine beacon reason")
+	_assert(float(spec_s.get("y", 0.0)) >= 2.5, "turbine beacon sits above nacelle")
+
+	# 3. Tile signature changes on overload flags, conn_road_mask, and tram rails
+	var rend := CityRenderer3D.new()
+	var zt: Dictionary = CityState.get_tile(city, 5, 8)
+	zt.type = Constants.TILE_TYPE.RESIDENTIAL
+	zt.level = 1
+	var sig0 := rend._compute_tile_sig(city, 5, 8)
+	zt.power_overload = true
+	var sig1 := rend._compute_tile_sig(city, 5, 8)
+	_assert(sig1 != sig0, "sig changes on power_overload")
+	zt.clinic_overload = true
+	var sig2 := rend._compute_tile_sig(city, 5, 8)
+	_assert(sig2 != sig1, "sig changes on clinic_overload")
+	rw.connected = false
+	var sig3 := rend._compute_tile_sig(city, 5, 8)
+	_assert(sig3 != sig2, "sig changes on neighbor road connection change")
+	rend._tram_rail_tiles["5,8"] = true
+	var sig4 := rend._compute_tile_sig(city, 5, 8)
+	_assert(sig4 != sig3, "sig changes on tram rail membership")
+
+	# 4. Crosswalk & stop shelter clearances and tram lane alignment
+	for t_lvl in [0, 1, 2]:
+		var rw_half: float = (1.06 if t_lvl == 0 else (1.38 if t_lvl == 1 else 1.66)) * 0.5
+		var cw: Dictionary = CityRenderer3D.get_crosswalk_layout(t_lvl)
+		var cw_in: float = float(cw.offset) - float(cw.bar_len) * 0.5
+		var cw_out: float = float(cw.offset) + float(cw.bar_len) * 0.5
+		_assert(cw_in >= rw_half - 0.005, "crosswalk tier %d clears crossing asphalt" % t_lvl)
+		_assert(cw_out <= 1.0, "crosswalk tier %d stays within tile bounds" % t_lvl)
+		var sl: Dictionary = CityRenderer3D.get_stop_shelter_layout(t_lvl)
+		var sh_in: float = float(sl.offset) - float(sl.depth) * 0.5
+		var sh_out: float = float(sl.offset) + float(sl.depth) * 0.5
+		_assert(sh_in >= rw_half - 0.005, "shelter tier %d clears road asphalt" % t_lvl)
+		_assert(sh_out <= 1.0, "shelter tier %d stays within tile bounds" % t_lvl)
+	_assert(is_equal_approx(CityRenderer3D.get_transit_lane_offset("tram"), 0.0), "tram centered on steel rails")
+	_assert(CityRenderer3D.get_transit_lane_offset("bus") > 0.2, "bus uses right-hand lane")
+
+	# 5. Extended river path, boat edge culling, and connected road cache
+	var raw_rp: Array = [Vector3(24.0, -0.1, 1.0), Vector3(24.2, -0.1, 3.0), Vector3(24.0, -0.1, 35.0)]
+	var ext_rp: Array = CityRenderer3D.extend_river_path(raw_rp, 3.6)
+	_assert(ext_rp.size() == 5, "extend_river_path prepends and appends endpoints")
+	_assert((ext_rp[0] as Vector3).z < -2.0, "north river extension exits north diorama edge")
+	_assert((ext_rp[4] as Vector3).z > 38.0, "south river extension exits south diorama edge")
+	_assert(not CityRenderer3D.is_river_boat_visible(-2.0, 36.0), "boat hidden north of diorama")
+	_assert(CityRenderer3D.is_river_boat_visible(18.0, 36.0), "boat visible inside diorama")
+	_assert(not CityRenderer3D.is_river_boat_visible(38.0, 36.0), "boat hidden south of diorama")
+
+	var nav_city := Sim.create_city(2026, 24, 18, true)
+	var iso: Dictionary = CityState.get_tile(nav_city, 20, 2)
+	iso.terrain = Constants.TERRAIN.GRASS
+	iso.type = Constants.TILE_TYPE.ROAD
+	Sim.recompute_simulation_fields(nav_city)
+	rend._refresh_nav_caches(nav_city)
+	_assert(rend._cached_roads.size() > rend._cached_connected_roads.size(), "isolated road excluded from _cached_connected_roads")
+
+	rend.free()
+
+	if _failed:
+		quit(1)
+		return
+	print("ALL RENDERER LOGIC TESTS PASSED")
+	quit(0)
