@@ -11,6 +11,12 @@ func set_history(history: Array) -> void:
 	queue_redraw()
 
 
+static func normalize_series_value(val: float, min_v: float, max_v: float) -> float:
+	if max_v - min_v < 0.0001:
+		return 0.5
+	return clampf((val - min_v) / (max_v - min_v), 0.0, 1.0)
+
+
 func _draw() -> void:
 	var sz: Vector2 = size
 	if sz.x < 16.0 or sz.y < 16.0:
@@ -45,17 +51,14 @@ func _draw() -> void:
 		min_funds = minf(min_funds, f)
 		max_funds = maxf(max_funds, f)
 
-	var pop_span: float = maxf(1.0, max_pop - min_pop)
-	var funds_span: float = maxf(1.0, max_funds - min_funds)
-
 	var pop_pts := PackedVector2Array()
 	var funds_pts := PackedVector2Array()
 	var happy_pts := PackedVector2Array()
 	for i in range(n):
 		var d2: Dictionary = _history[i]
 		var px: float = pad_x + inner_w * (float(i) / float(n - 1))
-		var norm_p: float = (float(d2.get("population", 0)) - min_pop) / pop_span
-		var norm_f: float = (float(d2.get("funds", 0)) - min_funds) / funds_span
+		var norm_p: float = normalize_series_value(float(d2.get("population", 0)), min_pop, max_pop)
+		var norm_f: float = normalize_series_value(float(d2.get("funds", 0)), min_funds, max_funds)
 		var norm_h: float = clampf(float(d2.get("happiness", 70)) / 100.0, 0.0, 1.0)
 		pop_pts.append(Vector2(px, pad_y + inner_h * (1.0 - norm_p)))
 		funds_pts.append(Vector2(px, pad_y + inner_h * (1.0 - norm_f)))
