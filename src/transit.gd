@@ -208,6 +208,7 @@ static func recompute_transit(city: Dictionary) -> Dictionary:
 	var best_pol_red := {}
 	var traffic_targets := {}
 	var pol_targets := {}
+	var best_fare_by_tile := {}
 
 	for spec in [{"kind": "bus", "stops": bus_stops}, {"kind": "tram", "stops": tram_stops}]:
 		var kind: String = str(spec.kind)
@@ -223,7 +224,6 @@ static func recompute_transit(city: Dictionary) -> Dictionary:
 		var fare: float = float(meta.ticket_per_rider)
 		upkeep += stops.size() * int(meta.upkeep)
 
-		var served_tiles := {}
 		for s_tile in stops:
 			var sx: int = int(s_tile.x)
 			var sy: int = int(s_tile.y)
@@ -245,11 +245,13 @@ static func recompute_transit(city: Dictionary) -> Dictionary:
 					else:
 						best_pol_red[tkey] = maxf(float(best_pol_red.get(tkey, 0.0)), pol_red)
 						pol_targets[tkey] = nt
-					if not served_tiles.has(tkey) and nt.type == Constants.TILE_TYPE.RESIDENTIAL:
-						served_tiles[tkey] = true
+					if nt.type == Constants.TILE_TYPE.RESIDENTIAL:
 						var rp: int = int(nt.population)
-						riders += rp
-						ticket_rev_f += float(rp) * fare
+						var prev: Dictionary = best_fare_by_tile.get(tkey, {"pop": 0, "fare": 0.0})
+						best_fare_by_tile[tkey] = {
+							"pop": rp,
+							"fare": maxf(float(prev.fare), fare),
+						}
 
 		# Connect stops sequentially along connected roads to build vehicle route
 		if stops.size() >= 2:
@@ -266,6 +268,12 @@ static func recompute_transit(city: Dictionary) -> Dictionary:
 				route_path.pop_back()
 			if route_path.size() >= 2:
 				all_routes.append({"kind": kind, "path": route_path})
+
+	# Count each covered residential tile once using its highest available transit fare
+	for fk in best_fare_by_tile.keys():
+		var entry: Dictionary = best_fare_by_tile[fk]
+		riders += int(entry.pop)
+		ticket_rev_f += float(int(entry.pop)) * float(entry.fare)
 
 	# Apply strongest stop reduction once per covered tile (no multiplicative stacking)
 	for tk in best_traffic_red.keys():
