@@ -13,6 +13,7 @@ var _sfx_bulldoze: AudioStreamWAV
 var _sfx_error: AudioStreamWAV
 var _sfx_milestone: AudioStreamWAV
 var _sfx_upgrade: AudioStreamWAV
+var _sfx_growth: AudioStreamWAV
 var _sfx_click: AudioStreamWAV
 
 var _sfx_players: Array = []
@@ -114,6 +115,14 @@ func _build_sfx_streams() -> void:
 	_mix_tone(upg_buf, 0.055, 659.0, 0.09, "triangle", 0.15)
 	_mix_tone(upg_buf, 0.11, 784.0, 0.12, "sine", 0.14)
 	_sfx_upgrade = _make_wav(upg_buf)
+
+	# Soft wooden-bell chime when a zone levels up organically
+	var grw_buf := PackedFloat32Array()
+	grw_buf.resize(int(0.28 * float(MIX_RATE)))
+	grw_buf.fill(0.0)
+	_mix_tone(grw_buf, 0.00, 392.0, 0.14, "sine", 0.12)
+	_mix_tone(grw_buf, 0.08, 523.0, 0.18, "triangle", 0.10)
+	_sfx_growth = _make_wav(grw_buf)
 
 	# Subtle UI click
 	var clk_buf := PackedFloat32Array()
@@ -267,6 +276,10 @@ func play_milestone() -> void:
 
 func play_upgrade() -> void:
 	_play_sfx(_sfx_upgrade, -3.0)
+
+
+func play_growth() -> void:
+	_play_sfx(_sfx_growth, -9.5)
 
 
 func play_click() -> void:
