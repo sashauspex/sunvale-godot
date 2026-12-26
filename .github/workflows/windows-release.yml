@@ -1,0 +1,36 @@
+name: Build Windows Release Artifact
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot 4.8 and Windows export templates
+        run: |
+          curl -fsSL -o godot.zip https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip
+          unzip -q godot.zip && chmod +x Godot_v4.8-stable_linux.x86_64
+          curl -fsSL -o templates.tpz https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz
+          mkdir -p ~/.local/share/godot/export_templates/4.8.stable
+          unzip -q -o templates.tpz -d /tmp/tpz
+          cp /tmp/tpz/templates/version.txt ~/.local/share/godot/export_templates/4.8.stable/ || true
+          cp /tmp/tpz/templates/windows_*x86_64*.exe ~/.local/share/godot/export_templates/4.8.stable/
+      - name: Run Godot headless tests
+        run: |
+          set -euo pipefail
+          for t in tests/test_*.gd; do
+            echo "=== Running $t ==="
+            ./Godot_v4.8-stable_linux.x86_64 --headless --path . --script "res://$t"
+          done
+      - name: Export Windows Desktop
+        run: |
+          mkdir -p build/windows
+          ./Godot_v4.8-stable_linux.x86_64 --headless --export-release "Windows Desktop" build/windows/Sunvale.exe
+          ls -lh build/windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sunvale-Windows-x86_64
+          path: build/windows/Sunvale.exe
+          retention-days: 14

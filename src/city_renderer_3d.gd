@@ -8,12 +8,12 @@ const Transit = preload("res://src/transit.gd")
 const TILE_SIZE: float = 2.0
 
 const GRASS_SHADES := [
-	Color("#5c7f4c"),
-	Color("#547547"),
-	Color("#678a54"),
-	Color("#4e6f43"),
-	Color("#6f915c"),
-	Color("#597d4b"),
+	Color("#597c4a"),
+	Color("#557748"),
+	Color("#5d804d"),
+	Color("#537446"),
+	Color("#608350"),
+	Color("#577a49"),
 ]
 
 const ROOF_COLORS := [
@@ -115,6 +115,12 @@ var _transit_nodes: Array = []
 var _transit_states: Array = []
 var people: Array = []
 var _people_nodes: Array = []
+var _cached_roads: Array = []
+var _cached_connected_roads: Array = []
+var _cached_walkways: Array = []
+var _world_h_cache: float = float(Constants.GRID_HEIGHT) * TILE_SIZE
+var _campfire_flames: Array = []
+var _campfire_smoke: Array = []
 var _rng := RandomNumberGenerator.new()
 
 # Cached materials
@@ -133,6 +139,9 @@ var _lamp_bulb_mat: StandardMaterial3D
 var _lamp_pool_mat: StandardMaterial3D
 var _smoke_mat: StandardMaterial3D
 var _house_smoke_mat: StandardMaterial3D
+var _smoke_stage_mats: Array = []
+var _house_smoke_stage_mats: Array = []
+var _tram_rail_tiles: Dictionary = {}
 var _cursor_mat: StandardMaterial3D
 var _preview_ok_mat: StandardMaterial3D
 var _preview_bad_mat: StandardMaterial3D
@@ -141,6 +150,10 @@ var _sky_mat: ShaderMaterial
 var _ambient_particles: CPUParticles3D
 var _ambient_particles_mat: StandardMaterial3D
 var _story_boat: Node3D
+var _story_camp_group: Node3D
+var _story_camp_cy: int = -1
+var _story_pier_group: Node3D
+var _story_pier_tile: Vector2i = Vector2i(-1, -1)
 var _boat_base_y: float = -0.06
 var _quality_level: int = 2
 var _max_people_cap: int = 72
@@ -391,14 +404,28 @@ func _init_shared_materials() -> void:
 	_lamp_pool_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	_smoke_mat = StandardMaterial3D.new()
-	_smoke_mat.albedo_color = Color(0.95, 0.84, 0.78, 0.65)
+	_smoke_mat.albedo_color = Color(0.95, 0.84, 0.78, 0.58)
 	_smoke_mat.roughness = 1.0
 	_smoke_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_smoke_stage_mats.clear()
+	for sa in [0.58, 0.34, 0.14]:
+		var sm := StandardMaterial3D.new()
+		sm.albedo_color = Color(0.95, 0.86, 0.80, float(sa))
+		sm.roughness = 1.0
+		sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_smoke_stage_mats.append(sm)
 
 	_house_smoke_mat = StandardMaterial3D.new()
 	_house_smoke_mat.albedo_color = Color(0.92, 0.88, 0.84, 0.42)
 	_house_smoke_mat.roughness = 1.0
 	_house_smoke_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_house_smoke_stage_mats.clear()
+	for ha in [0.42, 0.24, 0.10]:
+		var hm := StandardMaterial3D.new()
+		hm.albedo_color = Color(0.92, 0.88, 0.84, float(ha))
+		hm.roughness = 1.0
+		hm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_house_smoke_stage_mats.append(hm)
 
 	_cursor_mat = StandardMaterial3D.new()
 	_cursor_mat.albedo_color = Color(1.0, 0.97, 0.82, 0.85)
@@ -762,6 +789,10 @@ func _apply_day_cycle_visuals() -> void:
 	if _taillight_mat != null:
 		var t_ramp: float = smoothstep(0.15, 0.72, evening)
 		_taillight_mat.emission_energy_multiplier = lerpf(0.25, 1.65, t_ramp)
+	if _mat_cache.has("campfire_flame"):
+		var f_ramp: float = smoothstep(0.15, 0.80, evening)
+		var fm: StandardMaterial3D = _mat_cache["campfire_flame"]
+		fm.emission_energy_multiplier = lerpf(0.85, 2.45, f_ramp)
 
 
 func sync_season(city: Dictionary) -> void:
@@ -839,6 +870,19 @@ func _apply_season_colors() -> void:
 			var rm := _mat_cache[rkey] as StandardMaterial3D
 			if rm != null:
 				rm.albedo_color = rt
+
+	# Harmonize surrounding valley floor, foothills, and slate mountains with the season
+	var valley_defs := {
+		"valley_floor": [Color("#617c54"), Color("#5c6e54"), Color("#6b6e52"), Color("#86908b")],
+		"distant_hill": [Color("#546d4f"), Color("#4e634b"), Color("#63664b"), Color("#7c8784")],
+		"distant_mtn": [Color("#646c78"), Color("#646c78"), Color("#696b75"), Color("#9aa2ab")],
+		"distant_mtn_far": [Color("#7b818c"), Color("#7b818c"), Color("#7e7f88"), Color("#aeb6bf")],
+	}
+	for vk in valley_defs.keys():
+		if _mat_cache.has(vk):
+			var vm := _mat_cache[vk] as StandardMaterial3D
+			if vm != null:
+				vm.albedo_color = (valley_defs[vk] as Array)[clampi(_current_season, 0, 3)]
 
 	# Subtle winter garlands on park plazas
 	for gnode in _season_garlands:
@@ -965,6 +1009,29 @@ func _setup_birds() -> void:
 		})
 
 
+static func extend_river_path(raw_path: Array, pad_z: float = 3.6) -> Array:
+	if raw_path.size() < 2:
+		return raw_path.duplicate()
+	var out: Array = []
+	var p0: Vector3 = raw_path[0]
+	var p1: Vector3 = raw_path[1]
+	var d_start: Vector3 = p0 - p1
+	var start_scale: float = pad_z / maxf(0.1, absf(d_start.z))
+	out.append(p0 + d_start * start_scale)
+	for pt in raw_path:
+		out.append(pt)
+	var pn: Vector3 = raw_path[raw_path.size() - 1]
+	var pp: Vector3 = raw_path[raw_path.size() - 2]
+	var d_end: Vector3 = pn - pp
+	var end_scale: float = pad_z / maxf(0.1, absf(d_end.z))
+	out.append(pn + d_end * end_scale)
+	return out
+
+
+static func is_river_boat_visible(z: float, world_h: float) -> bool:
+	return z >= -0.6 and z <= world_h + 0.6
+
+
 func _build_river_boats(city: Dictionary) -> void:
 	if boats_root == null:
 		return
@@ -975,6 +1042,7 @@ func _build_river_boats(city: Dictionary) -> void:
 
 	var w: int = int(city.width)
 	var h: int = int(city.height)
+	var raw_path: Array = []
 	for y in range(h):
 		var sum_x: float = 0.0
 		var cnt: int = 0
@@ -985,10 +1053,11 @@ func _build_river_boats(city: Dictionary) -> void:
 				cnt += 1
 		if cnt > 0:
 			var avg_x: float = sum_x / float(cnt)
-			_river_path.append(Vector3((avg_x + 0.5) * TILE_SIZE, -0.10, (float(y) + 0.5) * TILE_SIZE))
+			raw_path.append(Vector3((avg_x + 0.5) * TILE_SIZE, -0.10, (float(y) + 0.5) * TILE_SIZE))
 
-	if _river_path.size() < 3:
+	if raw_path.size() < 3:
 		return
+	_river_path = extend_river_path(raw_path, 3.6)
 
 	var hull_colors := [Color("#6e4933"), Color("#5c4435"), Color("#755842")]
 	var cargo_mat := _get_mat("boat_cargo", Color("#c2b090"), 0.88)
@@ -1007,7 +1076,7 @@ func _build_river_boats(city: Dictionary) -> void:
 		_river_boats.append({
 			"node": boat,
 			"t": float(bi) / 3.0,
-			"speed": 0.045 + float(bi % 2) * 0.015,
+			"speed": 0.042 + float(bi % 2) * 0.012,
 			"phase": float(bi) * 2.1,
 		})
 
@@ -1137,6 +1206,15 @@ func spawn_build_puff(x: int, y: int, is_bulldoze: bool = false) -> void:
 	})
 
 
+static func get_target_msaa(level: int, is_web: bool) -> int:
+	var clamped: int = clampi(level, 0, 2)
+	if clamped == 0:
+		return Viewport.MSAA_DISABLED
+	if clamped == 1 or is_web:
+		return Viewport.MSAA_2X
+	return Viewport.MSAA_4X
+
+
 func set_quality_level(level: int) -> void:
 	_quality_level = clampi(level, 0, 2)
 	if sun_light != null:
@@ -1154,12 +1232,7 @@ func set_quality_level(level: int) -> void:
 	_max_people_cap = 24 if _quality_level == 0 else (48 if _quality_level == 1 else 72)
 	var vp := get_viewport()
 	if vp != null:
-		if _quality_level == 0:
-			vp.msaa_3d = Viewport.MSAA_DISABLED
-		elif _quality_level == 1:
-			vp.msaa_3d = Viewport.MSAA_2X
-		else:
-			vp.msaa_3d = Viewport.MSAA_4X
+		vp.msaa_3d = get_target_msaa(_quality_level, OS.has_feature("web")) as Viewport.MSAA
 
 
 func _setup_camera() -> void:
@@ -1298,6 +1371,10 @@ func rebuild_city(city: Dictionary) -> void:
 			c.queue_free()
 	people.clear()
 	_people_nodes.clear()
+	_cached_roads.clear()
+	_cached_connected_roads.clear()
+	_cached_walkways.clear()
+	_world_h_cache = float(city.height) * TILE_SIZE
 
 	if scaffolds_root != null:
 		for c in scaffolds_root.get_children():
@@ -1314,8 +1391,14 @@ func rebuild_city(city: Dictionary) -> void:
 	_fountain_jets.clear()
 	_alert_beacons.clear()
 	_house_smoke_puffs.clear()
+	_campfire_flames.clear()
+	_campfire_smoke.clear()
 	_season_garlands.clear()
 	_story_boat = null
+	_story_camp_group = null
+	_story_camp_cy = -1
+	_story_pier_group = null
+	_story_pier_tile = Vector2i(-1, -1)
 
 	_build_diorama_base(city)
 	_build_river_boats(city)
@@ -1371,6 +1454,7 @@ func _build_diorama_base(city: Dictionary) -> void:
 	sea_plane.mesh = sea_mesh
 	sea_plane.material_override = _get_textured_mat("valley_floor", Color("#5c6e54"), "grass", 0.96, 0.0, 32.0, 0.25)
 	sea_plane.position = Vector3(world_w * 0.5, -2.02, world_h * 0.5)
+	sea_plane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	diorama_root.add_child(sea_plane)
 
 	# Low green foothills and distant dusty-slate mountain ridges framing the valley
@@ -1392,7 +1476,8 @@ func _build_diorama_base(city: Dictionary) -> void:
 		var hsx: float = 16.0 + float((hi * 13) % 10)
 		var hsy: float = 3.2 + float((hi * 7) % 5) * 0.9
 		var hsz: float = 14.0 + float((hi * 19) % 11)
-		_add_sphere(diorama_root, 1.0, Vector3(hx, -2.2 + hsy * 0.35, hz), hill_mat, Vector3(hsx, hsy, hsz))
+		var h_mi := _add_sphere(diorama_root, 1.0, Vector3(hx, -2.2 + hsy * 0.35, hz), hill_mat, Vector3(hsx, hsy, hsz))
+		h_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	for mi in range(22):
 		var mang: float = float(mi) * TAU / 22.0 + 0.14
@@ -1402,43 +1487,49 @@ func _build_diorama_base(city: Dictionary) -> void:
 		var msx: float = 28.0 + float((mi * 11) % 14)
 		var msy: float = 11.0 + float((mi * 7) % 11) * 1.4
 		var mat_m: StandardMaterial3D = mtn_far_mat if (mi % 2 == 0) else mtn_mat
-		_add_cyl(diorama_root, 2.2, msx, msy, Vector3(mx, -2.0 + msy * 0.45, mz), mat_m, 7)
+		var m_mi := _add_cyl(diorama_root, 2.2, msx, msy, Vector3(mx, -2.0 + msy * 0.45, mz), mat_m, 7)
+		m_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	# Regional road continues beyond the west edge through the valley to distant hills
 	var oc: Variant = city.get("outside_connection", null)
 	if oc != null:
 		var road_z: float = (float(oc.y) + 0.5) * TILE_SIZE
-		var asphalt := _get_textured_mat("outside_asphalt", Color("#4c4f52"), "asphalt", 0.90, 0.0, 4.0, 0.45)
+		var asphalt := _get_textured_mat("outside_asphalt", Color("#42464d"), "asphalt", 0.86, 0.0, 4.0, 0.42)
+		var curb_sh := _get_textured_mat("outside_curb_pbr", Color("#c2baa8"), "stone", 0.84, 0.0, 3.0, 0.35)
 		var stripe := _get_mat("outside_stripe", Color("#e8d9ae"), 0.6)
 		var rail_mat := _get_mat("outside_guardrail", Color("#b8b3a6"), 0.55, 0.25)
-		_add_box(diorama_root, Vector3(48.0, 0.10, 2.18), Vector3(-24.0, 0.01, road_z), asphalt)
+		# Match city avenue-grade cross-section (1.38 asphalt, 1.58 shoulders, top y=0.06) and overlap seam slightly into x=0
+		_add_box(diorama_root, Vector3(48.12, 0.04, 1.58), Vector3(-24.0, 0.02, road_z), curb_sh)
+		_add_box(diorama_root, Vector3(48.12, 0.10, 1.38), Vector3(-24.0, 0.01, road_z), asphalt)
 		for i in range(21):
-			_add_box(diorama_root, Vector3(1.1, 0.02, 0.14), Vector3(-1.2 - float(i) * 2.2, 0.066, road_z), stripe)
-		# Guardrails with vertical posts along regional road
-		_add_box(diorama_root, Vector3(46.0, 0.12, 0.08), Vector3(-24.0, 0.18, road_z - 1.18), rail_mat)
-		_add_box(diorama_root, Vector3(46.0, 0.12, 0.08), Vector3(-24.0, 0.18, road_z + 1.18), rail_mat)
+			_add_box(diorama_root, Vector3(1.1, 0.02, 0.10), Vector3(-1.2 - float(i) * 2.2, 0.066, road_z), stripe)
+		# Guardrails with vertical posts framing regional highway neatly inside 2.0m corridor
+		_add_box(diorama_root, Vector3(46.0, 0.12, 0.08), Vector3(-23.0, 0.18, road_z - 0.86), rail_mat)
+		_add_box(diorama_root, Vector3(46.0, 0.12, 0.08), Vector3(-23.0, 0.18, road_z + 0.86), rail_mat)
 		for gpi in range(12):
 			var gpx: float = -2.0 - float(gpi) * 4.0
-			_add_box(diorama_root, Vector3(0.08, 0.24, 0.08), Vector3(gpx, 0.10, road_z - 1.18), rail_mat)
-			_add_box(diorama_root, Vector3(0.08, 0.24, 0.08), Vector3(gpx, 0.10, road_z + 1.18), rail_mat)
+			_add_box(diorama_root, Vector3(0.08, 0.24, 0.08), Vector3(gpx, 0.10, road_z - 0.86), rail_mat)
+			_add_box(diorama_root, Vector3(0.08, 0.24, 0.08), Vector3(gpx, 0.10, road_z + 0.86), rail_mat)
 		# Low stone mileposts framing the western corridor
 		var mile_mat := _get_textured_mat("milepost_stone", Color("#aba395"), "stone", 0.88, 0.0, 1.0, 0.35)
 		for mx in [-3.2, -16.0, -30.0]:
-			_add_box(diorama_root, Vector3(0.18, 0.44, 0.18), Vector3(mx, 0.20, road_z + 1.62), mile_mat)
+			_add_box(diorama_root, Vector3(0.18, 0.44, 0.18), Vector3(mx, 0.20, road_z + 1.38), mile_mat)
 		# Distant roadside pines along the highway
 		for pi in range(6):
 			var px: float = -6.0 - float(pi) * 6.8
-			_build_pine_tree(diorama_root, Vector3(px, -0.1, road_z - 2.6 - float(pi % 2) * 0.9), 1.32, pi)
-			_build_pine_tree(diorama_root, Vector3(px - 2.8, -0.1, road_z + 2.6 + float((pi + 1) % 2) * 0.8), 1.24, pi + 2)
+			_build_pine_tree(diorama_root, Vector3(px, -0.1, road_z - 2.4 - float(pi % 2) * 0.9), 1.32, pi)
+			_build_pine_tree(diorama_root, Vector3(px - 2.8, -0.1, road_z + 2.4 + float((pi + 1) % 2) * 0.8), 1.24, pi + 2)
 		# Sign post + timber-framed board + raised label + warm gateway lantern
 		var post_mat := _get_mat("sign_post", Color("#6e6259"), 0.7)
 		var board_mat := _get_mat("sign_board", Color("#2e5e4e"), 0.55)
 		var cap_mat := _get_mat("sign_cap", Color("#c2a878"), 0.6)
-		_add_cyl(diorama_root, 0.05, 0.055, 1.72, Vector3(0.55, 0.86, road_z - 1.45), post_mat, 8)
-		_add_box(diorama_root, Vector3(0.08, 0.58, 2.45), Vector3(0.55, 1.64, road_z - 1.45), board_mat)
-		_add_box(diorama_root, Vector3(0.11, 0.06, 2.55), Vector3(0.55, 1.95, road_z - 1.45), cap_mat)
+		_add_cyl(diorama_root, 0.05, 0.055, 1.72, Vector3(0.55, 0.86, road_z - 1.32), post_mat, 8)
+		_add_box(diorama_root, Vector3(0.08, 0.58, 2.45), Vector3(0.55, 1.64, road_z - 1.32), board_mat)
+		_add_box(diorama_root, Vector3(0.11, 0.06, 2.55), Vector3(0.55, 1.95, road_z - 1.32), cap_mat)
 		var label := Label3D.new()
 		label.text = "\u2190 Внешний мир"
+		if ThemeDB.fallback_font != null:
+			label.font = ThemeDB.fallback_font
 		label.font_size = 96
 		label.pixel_size = 0.0040
 		label.modulate = Color("#f5f1e6")
@@ -1446,12 +1537,12 @@ func _build_diorama_base(city: Dictionary) -> void:
 		label.outline_modulate = Color(0.08, 0.12, 0.10, 0.72)
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		label.no_depth_test = true
-		label.position = Vector3(0.55, 2.28, road_z - 1.45)
+		label.position = Vector3(0.55, 2.28, road_z - 1.32)
 		diorama_root.add_child(label)
 		var gw_pole_mat := _get_mat("lamp_pole", Color("#3a3d42"), 0.55, 0.45)
-		_add_cyl(diorama_root, 0.025, 0.035, 1.10, Vector3(-0.35, 0.55, road_z + 1.38), gw_pole_mat, 6)
-		_add_sphere(diorama_root, 0.075, Vector3(-0.35, 1.12, road_z + 1.38), _lamp_bulb_mat)
-		_add_lamp_pool(diorama_root, Vector3(-0.35, 0.07, road_z + 1.38), 1.45)
+		_add_cyl(diorama_root, 0.025, 0.035, 1.10, Vector3(-0.35, 0.55, road_z + 1.18), gw_pole_mat, 6)
+		_add_sphere(diorama_root, 0.075, Vector3(-0.35, 1.12, road_z + 1.18), _lamp_bulb_mat)
+		_add_lamp_pool(diorama_root, Vector3(-0.35, 0.07, road_z + 1.18), 1.45)
 
 	# Story start landmarks (Issue #5): caravan camp tent by west road + wooden river pier & settler boat
 	if city.get("story", null) != null:
@@ -1463,8 +1554,42 @@ func _build_diorama_base(city: Dictionary) -> void:
 		# Small settler supply tent near the road entry (tile cleared in seed_story_landing)
 		var cy: int = int(floor(float(city.height) * 0.5))
 		var tent_z: float = (float(cy) - 0.5) * TILE_SIZE + 0.3
-		_add_prism_roof(diorama_root, Vector3(0.85, 0.52, 1.05), Vector3(1.5, 0.26, tent_z), canvas_mat, deg_to_rad(18.0))
-		_add_box(diorama_root, Vector3(0.32, 0.20, 0.24), Vector3(2.3, 0.10, tent_z + 0.25), wood_mat)
+		var camp_grp := Node3D.new()
+		camp_grp.name = "StoryCampGroup"
+		diorama_root.add_child(camp_grp)
+		_story_camp_group = camp_grp
+		_story_camp_cy = cy
+		_add_prism_roof(camp_grp, Vector3(0.85, 0.52, 1.05), Vector3(1.5, 0.26, tent_z), canvas_mat, deg_to_rad(18.0))
+		_add_box(camp_grp, Vector3(0.32, 0.20, 0.24), Vector3(2.3, 0.10, tent_z + 0.25), wood_mat)
+
+		# Cozy campfire ring + flickering amber flame + gentle smoke wisps
+		var fire_pos := Vector3(2.05, 0.0, tent_z - 0.55)
+		var stone_f_mat := _get_textured_mat("camp_stone", Color("#7c7870"), "stone", 0.90, 0.0, 1.0, 0.4)
+		for fi in range(6):
+			var fa: float = float(fi) * TAU / 6.0
+			_add_sphere(camp_grp, 0.055, fire_pos + Vector3(cos(fa) * 0.16, 0.03, sin(fa) * 0.16), stone_f_mat, Vector3(1.1, 0.7, 1.0))
+		var log_a := _add_box(camp_grp, Vector3(0.28, 0.045, 0.045), fire_pos + Vector3(0.0, 0.035, 0.0), wood_mat, deg_to_rad(28.0))
+		log_a.rotation.z = deg_to_rad(6.0)
+		_add_box(camp_grp, Vector3(0.28, 0.045, 0.045), fire_pos + Vector3(0.0, 0.035, 0.0), wood_mat, deg_to_rad(-34.0))
+		var flame_mat: StandardMaterial3D
+		if _mat_cache.has("campfire_flame"):
+			flame_mat = _mat_cache["campfire_flame"]
+		else:
+			flame_mat = StandardMaterial3D.new()
+			flame_mat.albedo_color = Color("#e09848")
+			flame_mat.emission_enabled = true
+			flame_mat.emission = Color("#df8e3a")
+			flame_mat.emission_energy_multiplier = 2.0
+			flame_mat.roughness = 0.5
+			_mat_cache["campfire_flame"] = flame_mat
+		var flame := _add_cyl(camp_grp, 0.015, 0.085, 0.22, fire_pos + Vector3(0.0, 0.12, 0.0), flame_mat, 6)
+		flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_campfire_flames.append({"node": flame, "base_y": 0.12, "phase": 0.0})
+		_add_lamp_pool(camp_grp, fire_pos + Vector3(0.0, 0.025, 0.0), 1.35)
+		for ci in range(2):
+			var cpuff := _add_sphere(camp_grp, 0.055, fire_pos + Vector3(0.0, 0.30, 0.0), _house_smoke_mat)
+			cpuff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_campfire_smoke.append({"node": cpuff, "origin": fire_pos + Vector3(0.0, 0.30, 0.0), "phase": float(ci) * 0.5})
 
 		# Place wooden pier + bobbing settler boat one tile south of main road row cy
 		# so players can extend a bridge east along cy without clipping the pier.
@@ -1472,18 +1597,28 @@ func _build_diorama_base(city: Dictionary) -> void:
 		for x in range(int(city.width)):
 			var rt: Dictionary = city.grid[pier_row][x]
 			if rt.terrain == Constants.TERRAIN.WATER:
+				var pier_grp := Node3D.new()
+				pier_grp.name = "StoryPierGroup"
+				diorama_root.add_child(pier_grp)
+				_story_pier_group = pier_grp
+				_story_pier_tile = Vector2i(x, pier_row)
 				var bx: float = (float(x) + 0.5) * TILE_SIZE
 				var bz: float = (float(pier_row) + 0.5) * TILE_SIZE
 				# Wooden pier extending from west bank into water
-				_add_box(diorama_root, Vector3(1.2, 0.08, 0.65), Vector3(bx - 0.7, 0.06, bz), wood_mat)
-				_add_cyl(diorama_root, 0.05, 0.05, 0.42, Vector3(bx - 1.1, -0.10, bz - 0.25), wood_mat, 6)
-				_add_cyl(diorama_root, 0.05, 0.05, 0.42, Vector3(bx - 1.1, -0.10, bz + 0.25), wood_mat, 6)
-				_add_cyl(diorama_root, 0.05, 0.05, 0.42, Vector3(bx - 0.2, -0.10, bz - 0.25), wood_mat, 6)
-				_add_cyl(diorama_root, 0.05, 0.05, 0.42, Vector3(bx - 0.2, -0.10, bz + 0.25), wood_mat, 6)
+				_add_box(pier_grp, Vector3(1.2, 0.08, 0.65), Vector3(bx - 0.7, 0.06, bz), wood_mat)
+				_add_cyl(pier_grp, 0.05, 0.05, 0.42, Vector3(bx - 1.1, -0.10, bz - 0.25), wood_mat, 6)
+				_add_cyl(pier_grp, 0.05, 0.05, 0.42, Vector3(bx - 1.1, -0.10, bz + 0.25), wood_mat, 6)
+				_add_cyl(pier_grp, 0.05, 0.05, 0.42, Vector3(bx - 0.2, -0.10, bz - 0.25), wood_mat, 6)
+				_add_cyl(pier_grp, 0.05, 0.05, 0.42, Vector3(bx - 0.2, -0.10, bz + 0.25), wood_mat, 6)
+				# Mooring lantern post on the end of the pier
+				var p_pole_mat := _get_mat("lamp_pole", Color("#3a3d42"), 0.55, 0.45)
+				_add_cyl(pier_grp, 0.022, 0.028, 0.58, Vector3(bx - 0.20, 0.37, bz + 0.25), p_pole_mat, 6)
+				_add_sphere(pier_grp, 0.055, Vector3(bx - 0.20, 0.68, bz + 0.25), _lamp_bulb_mat)
+				_add_lamp_pool(pier_grp, Vector3(bx - 0.20, 0.105, bz + 0.25), 0.95)
 				# Settler boat bobbing next to the pier
 				var boat := Node3D.new()
 				boat.position = Vector3(bx + 0.35, -0.06, bz)
-				diorama_root.add_child(boat)
+				pier_grp.add_child(boat)
 				_add_box(boat, Vector3(0.46, 0.14, 1.02), Vector3(0.0, 0.0, 0.0), hull_mat)
 				_add_cyl(boat, 0.02, 0.025, 0.72, Vector3(0.0, 0.38, 0.0), wood_mat, 6)
 				_add_box(boat, Vector3(0.03, 0.44, 0.38), Vector3(0.06, 0.46, -0.06), sail_mat, deg_to_rad(15.0))
@@ -1492,18 +1627,33 @@ func _build_diorama_base(city: Dictionary) -> void:
 				break
 
 
+func _rebuild_tram_rail_lookup(city: Dictionary) -> void:
+	_tram_rail_tiles.clear()
+	var routes: Array = city.get("transit_routes", [])
+	for rt in routes:
+		if str((rt as Dictionary).get("kind", "")) != "tram":
+			continue
+		for pt in ((rt as Dictionary).get("path", []) as Array):
+			if pt is Vector2i:
+				_tram_rail_tiles["%d,%d" % [pt.x, pt.y]] = true
+
+
 func _compute_tile_sig(city: Dictionary, x: int, y: int) -> String:
 	var tile: Dictionary = city.grid[y][x]
 	var road_mask: int = 0
+	var conn_road_mask: int = 0
 	var water_mask: int = 0
 	for i in range(4):
 		var d: Vector2i = CityState.DIRS[i]
 		var nb: Variant = CityState.get_tile(city, x + d.x, y + d.y)
 		if CityState.is_road_like(nb):
 			road_mask |= (1 << i)
+			if bool(nb.connected):
+				conn_road_mask |= (1 << i)
 		if nb != null and nb.terrain == Constants.TERRAIN.WATER:
 			water_mask |= (1 << i)
-	return "%s|%s|%d|%d|%s|%s|%s|%d|%d|%d|%s" % [
+	var has_tram_rail := _tram_rail_tiles.has("%d,%d" % [x, y])
+	return "%s|%s|%d|%d|%s|%s|%s|%s|%s|%s|%d|%d|%d|%d|%s" % [
 		str(tile.terrain),
 		str(tile.type),
 		int(tile.level),
@@ -1511,14 +1661,37 @@ func _compute_tile_sig(city: Dictionary, x: int, y: int) -> String:
 		"1" if bool(tile.powered) else "0",
 		"1" if bool(tile.connected) else "0",
 		"1" if bool(tile.service_overloaded) else "0",
+		"1" if bool(tile.power_overload) else "0",
+		"1" if bool(tile.clinic_overload) else "0",
+		"1" if has_tram_rail else "0",
 		road_mask,
+		conn_road_mask,
 		water_mask,
 		int(tile.get("road_tier", 0)),
 		str(tile.get("transit_stop", "")),
 	]
 
 
+func _refresh_nav_caches(city: Dictionary) -> void:
+	_cached_roads.clear()
+	_cached_connected_roads.clear()
+	_cached_walkways.clear()
+	var w: int = int(city.width)
+	var h: int = int(city.height)
+	for y in range(h):
+		for x in range(w):
+			var t: Dictionary = city.grid[y][x]
+			if CityState.is_road_like(t):
+				_cached_roads.append(t)
+				if bool(t.connected):
+					_cached_connected_roads.append(t)
+					_cached_walkways.append(t)
+			elif t.type == Constants.TILE_TYPE.PARK:
+				_cached_walkways.append(t)
+
+
 func sync_city_tiles(city: Dictionary) -> void:
+	_rebuild_tram_rail_lookup(city)
 	var w: int = int(city.width)
 	var h: int = int(city.height)
 	var rebuilt_any := false
@@ -1542,19 +1715,45 @@ func sync_city_tiles(city: Dictionary) -> void:
 				_tile_nodes[y][x] = node
 				rebuilt_any = true
 
-	if rebuilt_any:
-		for si in range(_active_scaffolds.size() - 1, -1, -1):
-			var sc: Dictionary = _active_scaffolds[si]
-			var sx: int = int(sc.get("x", -1))
-			var sy: int = int(sc.get("y", -1))
-			var st: Variant = CityState.get_tile(city, sx, sy)
-			var still_zone: bool = st != null and st.type in [Constants.TILE_TYPE.RESIDENTIAL, Constants.TILE_TYPE.COMMERCIAL, Constants.TILE_TYPE.INDUSTRIAL] and int(st.level) >= 1
-			if not still_zone:
-				var snode: Node3D = sc.node
-				if is_instance_valid(snode):
-					snode.queue_free()
-				_active_scaffolds.remove_at(si)
-		_refresh_animated_refs()
+	if rebuilt_any or not _initial_sync_done:
+		if _story_camp_group != null and is_instance_valid(_story_camp_group):
+			_story_camp_group.visible = not should_hide_story_camp(city, _story_camp_cy)
+		if _story_pier_group != null and is_instance_valid(_story_pier_group):
+			_story_pier_group.visible = not should_hide_story_pier(city, _story_pier_tile)
+		if rebuilt_any:
+			_refresh_nav_caches(city)
+			for si in range(_active_scaffolds.size() - 1, -1, -1):
+				var sc: Dictionary = _active_scaffolds[si]
+				var sx: int = int(sc.get("x", -1))
+				var sy: int = int(sc.get("y", -1))
+				var st: Variant = CityState.get_tile(city, sx, sy)
+				var still_zone: bool = st != null and st.type in [Constants.TILE_TYPE.RESIDENTIAL, Constants.TILE_TYPE.COMMERCIAL, Constants.TILE_TYPE.INDUSTRIAL] and int(st.level) >= 1
+				if not still_zone:
+					var snode: Node3D = sc.node
+					if is_instance_valid(snode):
+						snode.queue_free()
+					_active_scaffolds.remove_at(si)
+			_refresh_animated_refs()
+
+
+static func should_hide_story_camp(city: Dictionary, cy: int) -> bool:
+	if cy <= 0:
+		return false
+	for cx in [0, 1]:
+		var t: Variant = CityState.get_tile(city, cx, cy - 1)
+		if t != null and str(t.type) != Constants.TILE_TYPE.EMPTY:
+			return true
+	return false
+
+
+static func should_hide_story_pier(city: Dictionary, pier_tile: Vector2i) -> bool:
+	if pier_tile.x < 0 or pier_tile.y < 0:
+		return false
+	for dx in [0, 1]:
+		var t: Variant = CityState.get_tile(city, pier_tile.x + dx, pier_tile.y)
+		if CityState.is_road_like(t):
+			return true
+	return false
 
 
 func _refresh_animated_refs() -> void:
@@ -1679,6 +1878,78 @@ func _add_lamp_pool(parent: Node3D, pos: Vector3, diameter: float = 1.15) -> Mes
 	return mi
 
 
+static func get_crosswalk_layout(tier: int) -> Dictionary:
+	var road_w: float = 1.06 if tier == 0 else (1.38 if tier == 1 else 1.66)
+	var bar_len: float = 0.22 if tier == 0 else (0.20 if tier == 1 else 0.16)
+	var offset: float = 0.65 if tier == 0 else (0.81 if tier == 1 else 0.91)
+	return {"offset": offset, "bar_len": bar_len, "bar_span": road_w * 0.76}
+
+
+static func get_stop_shelter_layout(tier: int) -> Dictionary:
+	var road_w: float = 1.06 if tier == 0 else (1.38 if tier == 1 else 1.66)
+	var depth: float = 0.15 if tier >= 2 else 0.24
+	var offset: float = 0.91 if tier >= 2 else minf(0.84, road_w * 0.5 + 0.12)
+	return {"offset": offset, "depth": depth}
+
+
+static func get_transit_lane_offset(kind: String) -> float:
+	# Trams run centered directly over the inlaid center steel rails (±0.16); buses use right lane
+	return 0.0 if kind == "tram" else 0.28
+
+
+static func get_road_facing_yaw(city: Dictionary, x: int, y: int) -> float:
+	# Local +Z is the front facade. S=0, E=+PI/2, N=PI, W=-PI/2.
+	# Prefer an adjacent connected road, falling back to any adjacent road.
+	var candidates := [
+		{"dx": 0, "dy": 1, "yaw": 0.0},
+		{"dx": 1, "dy": 0, "yaw": PI * 0.5},
+		{"dx": 0, "dy": -1, "yaw": PI},
+		{"dx": -1, "dy": 0, "yaw": -PI * 0.5},
+	]
+	var fallback_yaw: float = 0.0
+	var has_fallback := false
+	for c in candidates:
+		var nb: Variant = CityState.get_tile(city, x + int(c.dx), y + int(c.dy))
+		if CityState.is_road_like(nb):
+			if bool(nb.connected):
+				return float(c.yaw)
+			if not has_fallback:
+				fallback_yaw = float(c.yaw)
+				has_fallback = true
+	return fallback_yaw
+
+
+static func get_alert_beacon_spec(tile: Dictionary) -> Dictionary:
+	var t_type: String = str(tile.get("type", Constants.TILE_TYPE.EMPTY))
+	var lvl: int = int(tile.get("level", 0))
+	var is_zone: bool = (
+		t_type == Constants.TILE_TYPE.RESIDENTIAL
+		or t_type == Constants.TILE_TYPE.COMMERCIAL
+		or t_type == Constants.TILE_TYPE.INDUSTRIAL
+	)
+	var is_service: bool = (t_type == Constants.TILE_TYPE.POWER or t_type == Constants.TILE_TYPE.CLINIC)
+	if not is_zone and not is_service:
+		return {}
+
+	var y_pos: float = 1.55
+	if is_zone:
+		y_pos = 0.72 if lvl <= 0 else (1.55 if lvl == 1 else (1.92 if lvl == 2 else 2.42))
+	elif t_type == Constants.TILE_TYPE.POWER:
+		y_pos = 2.58
+	else:
+		y_pos = 1.82
+
+	if not bool(tile.get("connected", false)):
+		return {"key": "alert_disconnected", "color": Color("#c95c50"), "y": y_pos, "reason": "disconnected"}
+	if is_service and bool(tile.get("service_overloaded", false)):
+		return {"key": "alert_service_over", "color": Color("#c94c44"), "y": y_pos, "reason": "service_overloaded"}
+	if is_zone and lvl >= 1 and bool(tile.get("power_overload", false)):
+		return {"key": "alert_brownout", "color": Color("#cf4e42"), "y": y_pos, "reason": "power_overload"}
+	if is_zone and lvl >= 1 and not bool(tile.get("powered", false)):
+		return {"key": "alert_unpowered", "color": Color("#c9a86a"), "y": y_pos, "reason": "unpowered"}
+	return {}
+
+
 func _build_tile_node(city: Dictionary, x: int, y: int) -> Node3D:
 	var tile: Dictionary = city.grid[y][x]
 	var root := Node3D.new()
@@ -1693,29 +1964,30 @@ func _build_tile_node(city: Dictionary, x: int, y: int) -> Node3D:
 	# 2. Structures / Forest
 	if tile.type == Constants.TILE_TYPE.ROAD or tile.type == Constants.TILE_TYPE.BRIDGE:
 		_build_road_or_bridge(city, root, tile, x, y)
-	elif tile.type == Constants.TILE_TYPE.RESIDENTIAL:
-		_build_residential(root, tile)
-	elif tile.type == Constants.TILE_TYPE.COMMERCIAL:
-		_build_commercial(root, tile)
-	elif tile.type == Constants.TILE_TYPE.INDUSTRIAL:
-		_build_industrial(root, tile)
+	elif tile.type == Constants.TILE_TYPE.RESIDENTIAL or tile.type == Constants.TILE_TYPE.COMMERCIAL or tile.type == Constants.TILE_TYPE.INDUSTRIAL or tile.type == Constants.TILE_TYPE.CLINIC:
+		var b_root := Node3D.new()
+		b_root.rotation.y = get_road_facing_yaw(city, x, y)
+		root.add_child(b_root)
+		if tile.type == Constants.TILE_TYPE.RESIDENTIAL:
+			_build_residential(b_root, tile)
+		elif tile.type == Constants.TILE_TYPE.COMMERCIAL:
+			_build_commercial(b_root, tile)
+		elif tile.type == Constants.TILE_TYPE.INDUSTRIAL:
+			_build_industrial(b_root, tile)
+		else:
+			_build_clinic(b_root, tile)
 	elif tile.type == Constants.TILE_TYPE.PARK:
 		_build_park(root, tile)
 	elif tile.type == Constants.TILE_TYPE.POWER:
 		_build_power(root, tile)
-	elif tile.type == Constants.TILE_TYPE.CLINIC:
-		_build_clinic(root, tile)
 	elif tile.terrain == Constants.TERRAIN.FOREST:
 		_build_forest(root, x, y, int(tile.variant))
 
-	# 3. Unpowered / disconnected indicator beacon above active zones
-	if (
-		tile.type == Constants.TILE_TYPE.RESIDENTIAL
-		or tile.type == Constants.TILE_TYPE.COMMERCIAL
-		or tile.type == Constants.TILE_TYPE.INDUSTRIAL
-	) and int(tile.level) >= 1 and not bool(tile.powered):
-		var alert_mat := _get_mat("alert_unpowered", Color("#c9a86a"), 0.3)
-		var alert := _add_box(root, Vector3(0.16, 0.16, 0.16), Vector3(0.0, 1.55, 0.0), alert_mat, deg_to_rad(45.0))
+	# 3. Height-aware indicator beacon for disconnected / brownout / unpowered / overloaded tiles
+	var beacon := get_alert_beacon_spec(tile)
+	if not beacon.is_empty():
+		var alert_mat := _get_mat(str(beacon.key), beacon.color as Color, 0.3)
+		var alert := _add_box(root, Vector3(0.16, 0.16, 0.16), Vector3(0.0, float(beacon.y), 0.0), alert_mat, deg_to_rad(45.0))
 		alert.rotation.x = deg_to_rad(35.0)
 		alert.set_meta("anim_kind", "alert")
 		alert.set_meta("alert_phase", float(x * 3 + y * 5) * 0.4)
@@ -1926,6 +2198,15 @@ func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: 
 	var e: bool = CityState.is_road_like(CityState.get_tile(city, x + 1, y))
 	var s: bool = CityState.is_road_like(CityState.get_tile(city, x, y + 1))
 	var w: bool = CityState.is_road_like(CityState.get_tile(city, x - 1, y))
+	if bool(tile.get("outside_connection", false)):
+		if x == 0:
+			w = true
+		elif x == int(city.width) - 1:
+			e = true
+		if y == 0:
+			n = true
+		elif y == int(city.height) - 1:
+			s = true
 
 	var is_bridge: bool = tile.type == Constants.TILE_TYPE.BRIDGE
 	var base_y: float = 0.16 if is_bridge else 0.0
@@ -1992,13 +2273,66 @@ func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: 
 	if not n and not s and not w and not e:
 		_add_box(root, Vector3(0.32, 0.015, 0.08), Vector3(0.0, base_y + 0.065, 0.0), stripe_mat)
 
+	# Muted zebra crosswalks at 3-way and 4-way intersections (non-bridge)
+	var deg: int = (1 if n else 0) + (1 if e else 0) + (1 if s else 0) + (1 if w else 0)
+	if not is_bridge and deg >= 3:
+		var xwalk_mat := _get_mat("road_crosswalk", Color("#dfd7c3"), 0.72)
+		var cw := get_crosswalk_layout(tier)
+		var bar_span: float = float(cw.bar_span)
+		var bar_step: float = bar_span / 3.0
+		var cw_off: float = float(cw.offset)
+		var bar_len: float = float(cw.bar_len)
+		for ci in range(4):
+			var off_c: float = -bar_span * 0.5 + float(ci) * bar_step
+			if n:
+				var cwn := _add_box(root, Vector3(0.09, 0.012, bar_len), Vector3(off_c, base_y + 0.066, -cw_off), xwalk_mat)
+				cwn.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if s:
+				var cws := _add_box(root, Vector3(0.09, 0.012, bar_len), Vector3(off_c, base_y + 0.066, cw_off), xwalk_mat)
+				cws.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if w:
+				var cww := _add_box(root, Vector3(bar_len, 0.012, 0.09), Vector3(-cw_off, base_y + 0.066, off_c), xwalk_mat)
+				cww.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if e:
+				var cwe := _add_box(root, Vector3(bar_len, 0.012, 0.09), Vector3(cw_off, base_y + 0.066, off_c), xwalk_mat)
+				cwe.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	# Subtle inlaid steel tram rail tracks along active tram routes
+	if _tram_rail_tiles.has("%d,%d" % [x, y]):
+		var rail_steel := _get_mat("tram_rail_steel", Color("#6c737c"), 0.45, 0.65)
+		var rail_g: float = 0.16
+		var tn: bool = _tram_rail_tiles.has("%d,%d" % [x, y - 1])
+		var ts: bool = _tram_rail_tiles.has("%d,%d" % [x, y + 1])
+		var tw: bool = _tram_rail_tiles.has("%d,%d" % [x - 1, y])
+		var te: bool = _tram_rail_tiles.has("%d,%d" % [x + 1, y])
+		if tn or ts:
+			var r_start: float = -1.0 if tn else -0.22
+			var r_end: float = 1.0 if ts else 0.22
+			var r_len: float = r_end - r_start
+			var r_mid: float = (r_start + r_end) * 0.5
+			var rv1 := _add_box(root, Vector3(0.036, 0.014, r_len), Vector3(-rail_g, base_y + 0.069, r_mid), rail_steel)
+			var rv2 := _add_box(root, Vector3(0.036, 0.014, r_len), Vector3(rail_g, base_y + 0.069, r_mid), rail_steel)
+			rv1.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			rv2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if tw or te:
+			var r_start_x: float = -1.0 if tw else -0.22
+			var r_end_x: float = 1.0 if te else 0.22
+			var r_len_x: float = r_end_x - r_start_x
+			var r_mid_x: float = (r_start_x + r_end_x) * 0.5
+			var rh1 := _add_box(root, Vector3(r_len_x, 0.014, 0.036), Vector3(r_mid_x, base_y + 0.069, -rail_g), rail_steel)
+			var rh2 := _add_box(root, Vector3(r_len_x, 0.014, 0.036), Vector3(r_mid_x, base_y + 0.069, rail_g), rail_steel)
+			rh1.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			rh2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
 	# Transit stop shelter (bus or tram), placed on a non-road side inside tile bounds
 	var stop_kind: String = str(tile.get("transit_stop", ""))
 	if not stop_kind.is_empty():
 		var stop_roof_col: Color = Color("#4d7a64") if stop_kind == "bus" else Color("#526d8a")
 		var stop_roof_mat := _get_mat("stop_roof_%s" % stop_kind, stop_roof_col, 0.55)
 		var stop_pole_mat := _get_mat("lamp_pole", Color("#3a3d42"), 0.55, 0.45)
-		var s_off: float = minf(0.84, road_w * 0.5 + 0.08)
+		var sl := get_stop_shelter_layout(tier)
+		var s_off: float = float(sl.offset)
+		var s_depth: float = float(sl.depth)
 		var shelter := Node3D.new()
 		if not n:
 			shelter.position = Vector3(0.0, base_y, -s_off)
@@ -2014,7 +2348,7 @@ func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: 
 		root.add_child(shelter)
 		_add_cyl(shelter, 0.024, 0.024, 0.54, Vector3(-0.26, 0.27, 0.0), stop_pole_mat, 6)
 		_add_cyl(shelter, 0.024, 0.024, 0.54, Vector3(0.26, 0.27, 0.0), stop_pole_mat, 6)
-		_add_box(shelter, Vector3(0.62, 0.06, 0.24), Vector3(0.0, 0.54, 0.0), stop_roof_mat)
+		_add_box(shelter, Vector3(0.62, 0.06, s_depth), Vector3(0.0, 0.54, 0.0), stop_roof_mat)
 		_add_box(shelter, Vector3(0.08, 0.14, 0.04), Vector3(0.36, 0.62, 0.0), stop_roof_mat)
 
 	# Warm sunset streetlamps on alternating road edges
@@ -2051,6 +2385,14 @@ func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: 
 			_add_box(root, Vector3(0.06, 0.06, TILE_SIZE - 0.12), Vector3(road_w * 0.5 + 0.10, base_y + 0.12, 0.0), rail_mat)
 			for pz in [-0.82, 0.0, 0.82]:
 				_add_box(root, Vector3(0.11, 0.30, 0.11), Vector3(road_w * 0.5 + 0.10, base_y + 0.15, pz), post_mat)
+		# Warm bridge lantern posts on alternating spans for sunset river reflections
+		if (x + y) % 2 == 0:
+			var bpole_mat := _get_mat("lamp_pole", Color("#3a3d42"), 0.55, 0.45)
+			var b_off: float = road_w * 0.5 + 0.10
+			var bl_pos := Vector3(0.0, base_y + 0.30, -b_off) if not n else (Vector3(0.0, base_y + 0.30, b_off) if not s else Vector3(-b_off, base_y + 0.30, 0.0))
+			_add_cyl(root, 0.020, 0.026, 0.48, bl_pos + Vector3(0.0, 0.24, 0.0), bpole_mat, 6)
+			_add_sphere(root, 0.052, bl_pos + Vector3(0.0, 0.50, 0.0), _lamp_bulb_mat)
+			_add_lamp_pool(root, Vector3(bl_pos.x, base_y + 0.078, bl_pos.z), 0.95)
 
 
 func _build_zone_plot_frame(root: Node3D, color: Color, key: String) -> void:
@@ -2109,11 +2451,16 @@ func _build_house(root: Node3D, pos: Vector3, footprint: Vector2, wall_h: float,
 	)
 	_add_box(house, Vector3(0.05, 0.045, footprint.y + 0.18), Vector3(0.0, wall_base + wall_h + roof_h - 0.02, 0.0), timber_mat)
 
-	# Optional dormer window on pitched roof (sprite sheet Row 1 cols 3–4)
+	# Optional dormer window on sloped +X roof face (perpendicular to Z ridge)
 	if add_dormer:
-		_add_box(house, Vector3(0.22, 0.18, 0.22), Vector3(footprint.x * 0.18, wall_base + wall_h + roof_h * 0.34, footprint.y * 0.24), wall_mat)
-		_add_prism_roof(house, Vector3(0.26, 0.12, 0.26), Vector3(footprint.x * 0.18, wall_base + wall_h + roof_h * 0.34 + 0.13, footprint.y * 0.24), roof_mat)
-		_add_box(house, Vector3(0.11, 0.10, 0.03), Vector3(footprint.x * 0.18, wall_base + wall_h + roof_h * 0.34, footprint.y * 0.24 + 0.115), _get_win_mat(powered))
+		var d_x: float = (footprint.x + 0.16) * 0.5 * 0.46
+		var dormer := Node3D.new()
+		dormer.position = Vector3(d_x, wall_base + wall_h + roof_h * 0.34, 0.0)
+		dormer.rotation.y = PI * 0.5
+		house.add_child(dormer)
+		_add_box(dormer, Vector3(0.22, 0.20, 0.28), Vector3.ZERO, wall_mat)
+		_add_prism_roof(dormer, Vector3(0.26, 0.12, 0.32), Vector3(0.0, 0.15, 0.0), roof_mat)
+		_add_box(dormer, Vector3(0.11, 0.11, 0.03), Vector3(0.0, 0.01, 0.145), _get_win_mat(powered))
 
 	# Brick chimney with stone cap + delicate chimney smoke wisps (Issue #2 living city)
 	var ch_pos := Vector3(footprint.x * 0.28, wall_base + wall_h + roof_h * 0.50, -footprint.y * 0.20)
@@ -2122,6 +2469,7 @@ func _build_house(root: Node3D, pos: Vector3, footprint: Vector2, wall_h: float,
 	if roof_idx % 2 == 0:
 		for si in range(2):
 			var hpuff := _add_sphere(house, 0.065, Vector3(ch_pos.x, wall_base + wall_h + roof_h * 1.05, ch_pos.z), _house_smoke_mat)
+			hpuff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			hpuff.set_meta("anim_kind", "house_smoke")
 			hpuff.set_meta("smoke_phase", float(si) * 0.5 + float(roof_idx) * 0.23 + pos.x * 0.31)
 
@@ -2155,7 +2503,7 @@ func _build_house(root: Node3D, pos: Vector3, footprint: Vector2, wall_h: float,
 	# Side windows & gable attic window
 	_add_box(house, Vector3(0.03, win_h, win_w), Vector3(hx + 0.012, win_y, 0.0), win_mat)
 	_add_box(house, Vector3(0.03, win_h, win_w), Vector3(-hx - 0.012, win_y, 0.0), win_mat)
-	_add_box(house, Vector3(0.09, 0.09, 0.03), Vector3(0.0, wall_base + wall_h + roof_h * 0.34, hz + 0.04), win_mat)
+	_add_box(house, Vector3(0.09, 0.09, 0.03), Vector3(0.0, wall_base + wall_h + roof_h * 0.34, hz + 0.088), win_mat)
 
 
 func _build_residential(root: Node3D, tile: Dictionary) -> void:
@@ -2190,7 +2538,7 @@ func _build_residential(root: Node3D, tile: Dictionary) -> void:
 		_build_house(root, Vector3(0.44, 0.0, -0.40), Vector2(0.72, 0.66), 0.48, 0.36, r2, powered, deg_to_rad(90.0), false, true)
 		_build_house(root, Vector3(0.0, 0.0, 0.42), Vector2(1.16, 0.68), 0.54, 0.40, r3, powered, 0.0, true, false)
 	else:
-		# Lv 3 townhouse residence with stone plinth, timber trim, balconies, dormers & rooftop garden
+		# Lv 3 townhouse residence with stone plinth, timber trim, balconies, front dormers & entrance flower beds
 		var wall_mat := _get_textured_mat("house_wall_pbr_0", Color("#e6dcc9"), "wall", 0.82, 0.0, 1.6, 0.28)
 		var stone_mat := _get_textured_mat("house_stone_pbr", Color("#a89f90"), "stone", 0.88, 0.0, 1.8, 0.42)
 		var roof_mat := _get_textured_mat("roof_pbr_%d" % r1, ROOF_COLORS[r1], "roof", 0.66, 0.0, 2.0, 0.60)
@@ -2201,12 +2549,14 @@ func _build_residential(root: Node3D, tile: Dictionary) -> void:
 		_add_box(root, Vector3(1.56, 0.14, 1.44), Vector3(0.0, 0.07, 0.0), stone_mat)
 		_add_box(root, Vector3(1.48, 1.28, 1.36), Vector3(0.0, 0.78, 0.0), wall_mat)
 		_add_box(root, Vector3(1.54, 0.06, 1.42), Vector3(0.0, 0.70, 0.0), timber_mat)
-		_add_prism_roof(root, Vector3(1.62, 0.58, 1.50), Vector3(0.0, 1.42 + 0.27, 0.0), roof_mat)
-		# Roof dormers
-		_add_box(root, Vector3(0.28, 0.22, 0.26), Vector3(-0.36, 1.56, 0.44), wall_mat)
-		_add_box(root, Vector3(0.16, 0.12, 0.03), Vector3(-0.36, 1.56, 0.58), win_mat)
-		_add_box(root, Vector3(0.28, 0.22, 0.26), Vector3(0.36, 1.56, 0.44), wall_mat)
-		_add_box(root, Vector3(0.16, 0.12, 0.03), Vector3(0.36, 1.56, 0.58), win_mat)
+		# Rotate gable roof so ridge runs east-west and pitched slope faces front (+Z)
+		_add_prism_roof(root, Vector3(1.50, 0.58, 1.62), Vector3(0.0, 1.42 + 0.27, 0.0), roof_mat, PI * 0.5)
+		_add_box(root, Vector3(1.64, 0.05, 0.055), Vector3(0.0, 1.42 + 0.56, 0.0), timber_mat)
+		# Exposed pitched front dormers on the +Z roof slope
+		for dx in [-0.36, 0.36]:
+			_add_box(root, Vector3(0.28, 0.26, 0.30), Vector3(dx, 1.60, 0.48), wall_mat)
+			_add_prism_roof(root, Vector3(0.32, 0.13, 0.34), Vector3(dx, 1.79, 0.48), roof_mat)
+			_add_box(root, Vector3(0.16, 0.14, 0.03), Vector3(dx, 1.60, 0.64), win_mat)
 		# Front entrance door + canopy
 		_add_box(root, Vector3(0.28, 0.34, 0.05), Vector3(0.0, 0.24, 0.69), timber_mat)
 		_add_box(root, Vector3(0.42, 0.06, 0.18), Vector3(0.0, 0.44, 0.76), roof_mat)
@@ -2215,12 +2565,12 @@ func _build_residential(root: Node3D, tile: Dictionary) -> void:
 		_add_box(root, Vector3(0.38, 0.08, 0.18), Vector3(0.38, 0.84, 0.74), balc_mat)
 		_add_box(root, Vector3(0.38, 0.12, 0.03), Vector3(-0.38, 0.92, 0.82), timber_mat)
 		_add_box(root, Vector3(0.38, 0.12, 0.03), Vector3(0.38, 0.92, 0.82), timber_mat)
-		# Rooftop planter + blossom shrubs
+		# Flanking entrance planter beds with pale blossom shrubs (no roof clipping)
 		var planter_mat := _get_mat("rooftop_green", Color("#597d4b"), 0.8)
 		var pink_mat := _get_mat("fol_p_2", PINK_FOLIAGE[2], 0.8)
-		_add_box(root, Vector3(0.56, 0.08, 0.32), Vector3(0.0, 1.44, 0.46), planter_mat)
-		_add_sphere(root, 0.11, Vector3(-0.15, 1.53, 0.46), pink_mat)
-		_add_sphere(root, 0.10, Vector3(0.15, 1.52, 0.46), pink_mat)
+		for px in [-0.52, 0.52]:
+			_add_box(root, Vector3(0.34, 0.10, 0.20), Vector3(px, 0.05, 0.80), planter_mat)
+			_add_sphere(root, 0.095, Vector3(px, 0.15, 0.80), pink_mat)
 
 		for row in range(2):
 			var wy: float = 0.44 + float(row) * 0.56
@@ -2291,10 +2641,21 @@ func _build_commercial(root: Node3D, tile: Dictionary) -> void:
 		var awn2 := _add_box(root, Vector3(1.28, 0.07, 0.30), Vector3(0.0, 0.46, 0.72), awning_mat)
 		awn2.rotation.x = deg_to_rad(20.0)
 		_add_box(root, Vector3(0.84, 0.12, 0.05), Vector3(0.0, 1.12, 0.64), trim_mat)
+		# Entrance door + doorstep
+		_add_box(root, Vector3(0.28, 0.38, 0.04), Vector3(0.0, 0.25, 0.62), timber_mat)
+		_add_box(root, Vector3(0.32, 0.04, 0.14), Vector3(0.0, 0.08, 0.68), pad_mat)
 		for row in range(2):
+			var wy2: float = 0.32 + float(row) * 0.42
 			for col in range(3):
-				_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(-0.36 + float(col) * 0.36, 0.32 + float(row) * 0.42, 0.62), win_mat)
-				_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(-0.36 + float(col) * 0.36, 0.32 + float(row) * 0.42, -0.62), win_mat)
+				if row == 0 and col == 1:
+					_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(0.0, wy2, -0.62), win_mat)
+					continue
+				_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(-0.36 + float(col) * 0.36, wy2, 0.62), win_mat)
+				_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(-0.36 + float(col) * 0.36, wy2, -0.62), win_mat)
+			for col_s2 in range(2):
+				var wz2: float = -0.26 + float(col_s2) * 0.52
+				_add_box(root, Vector3(0.03, 0.18, 0.20), Vector3(0.68, wy2, wz2), win_mat)
+				_add_box(root, Vector3(0.03, 0.18, 0.20), Vector3(-0.68, wy2, wz2), win_mat)
 	else:
 		var navy_mat := _get_textured_mat("comm_navy_pbr", Color("#44566b"), "wall", 0.52, 0.12, 2.0, 0.20)
 		var glass_mat := _get_mat("comm_glass", Color("#a8bcc4"), 0.24, 0.35)
@@ -2302,11 +2663,21 @@ func _build_commercial(root: Node3D, tile: Dictionary) -> void:
 		_add_box(root, Vector3(1.22, 0.55, 1.12), Vector3(0.0, 1.36, 0.0), blue_mat)
 		_add_box(root, Vector3(0.92, 0.18, 0.82), Vector3(0.0, 1.72, 0.0), glass_mat)
 		_add_box(root, Vector3(0.18, 0.36, 0.18), Vector3(0.0, 1.98, 0.0), trim_mat)
+		# Lobby entrance door + brass canopy
+		_add_box(root, Vector3(0.32, 0.36, 0.04), Vector3(0.0, 0.19, 0.67), glass_mat)
+		_add_box(root, Vector3(0.54, 0.06, 0.22), Vector3(0.0, 0.42, 0.76), trim_mat)
 		for row in range(3):
 			var wy: float = 0.28 + float(row) * 0.36
 			for col in range(3):
+				if row == 0 and col == 1:
+					_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(0.0, wy, -0.67), win_mat)
+					continue
 				_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(-0.38 + float(col) * 0.38, wy, 0.67), win_mat)
 				_add_box(root, Vector3(0.22, 0.18, 0.03), Vector3(-0.38 + float(col) * 0.38, wy, -0.67), win_mat)
+			for col_s3 in range(2):
+				var wz3: float = -0.28 + float(col_s3) * 0.56
+				_add_box(root, Vector3(0.03, 0.18, 0.20), Vector3(0.72, wy, wz3), win_mat)
+				_add_box(root, Vector3(0.03, 0.18, 0.20), Vector3(-0.72, wy, wz3), win_mat)
 
 
 func _build_industrial(root: Node3D, tile: Dictionary) -> void:
@@ -2350,9 +2721,14 @@ func _build_industrial(root: Node3D, tile: Dictionary) -> void:
 	_add_cyl(root, 0.045, 0.045, 0.52, Vector3(-0.84, 0.32, 0.14), pipe_mat, 8)
 	_add_box(root, Vector3(0.10, 0.09, 0.36), Vector3(-0.80, 0.54, 0.23), pipe_mat)
 
-	# Glowing factory windows
+	# Glowing factory windows (front, rear, and upper side clerestory)
 	for col in range(2):
 		_add_box(root, Vector3(0.24, 0.18, 0.03), Vector3(-0.54 + float(col) * 0.36, 0.48, 0.75), win_mat)
+		_add_box(root, Vector3(0.24, 0.18, 0.03), Vector3(-0.54 + float(col) * 0.36, 0.48, -0.635), win_mat)
+	for sw in range(2):
+		var sz_w: float = -0.26 + float(sw) * 0.52
+		_add_box(root, Vector3(0.03, 0.18, 0.24), Vector3(0.675, 0.58, sz_w), win_mat)
+		_add_box(root, Vector3(0.03, 0.16, 0.22), Vector3(-0.835, 0.62, sz_w), win_mat)
 
 	# Tapered brick smokestack + iron collar bands + animated smoke puffs
 	var stack_h: float = 1.54 if level >= 2 else 1.32
@@ -2364,6 +2740,7 @@ func _build_industrial(root: Node3D, tile: Dictionary) -> void:
 
 	for i in range(3):
 		var puff := _add_sphere(root, 0.14, Vector3(stack_pos.x, stack_h + 0.14, stack_pos.z), _smoke_mat)
+		puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		puff.set_meta("anim_kind", "smoke")
 		puff.set_meta("smoke_phase", float(i) / 3.0 + float(int(tile.x) + int(tile.y)) * 0.13)
 
@@ -2532,6 +2909,9 @@ func _build_clinic(root: Node3D, tile: Dictionary) -> void:
 	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(0.46, 0.50, 0.69), win_mat)
 	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(-0.44, 0.50, -0.69), win_mat)
 	_add_box(root, Vector3(0.22, 0.22, 0.03), Vector3(0.44, 0.50, -0.69), win_mat)
+	for cz_s in [-0.30, 0.30]:
+		_add_box(root, Vector3(0.03, 0.22, 0.22), Vector3(0.75, 0.52, cz_s), win_mat)
+		_add_box(root, Vector3(0.03, 0.22, 0.22), Vector3(-0.75, 0.52, cz_s), win_mat)
 
 	# Corner bushes
 	_add_sphere(root, 0.13, Vector3(-0.74, 0.11, 0.68), bush_mat)
@@ -2569,14 +2949,9 @@ func _create_car_node(col: Color) -> Node3D:
 
 
 func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
-	var roads: Array = []
-	var w: int = int(city.width)
-	var h: int = int(city.height)
-	for y in range(h):
-		for x in range(w):
-			var t: Dictionary = city.grid[y][x]
-			if CityState.is_road_like(t):
-				roads.append(t)
+	if _cached_roads.is_empty():
+		_refresh_nav_caches(city)
+	var roads: Array = _cached_connected_roads if not _cached_connected_roads.is_empty() else _cached_roads
 
 	if roads.is_empty():
 		cars.clear()
@@ -2630,6 +3005,9 @@ func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
 	for i in range(cars.size()):
 		var car: Dictionary = cars[i]
 		var tile: Variant = CityState.get_tile(city, int(car.x), int(car.y))
+		var is_exiting: bool = bool(car.get("exiting", false))
+		var is_entering_west: bool = (not is_exiting and float(car.progress) < 0.0)
+		var tgt_check: Variant = CityState.get_tile(city, int(car.tx), int(car.ty))
 		if not CityState.is_road_like(tile):
 			var r: Dictionary = roads[_rng.randi_range(0, roads.size() - 1)]
 			car.x = int(r.x)
@@ -2639,8 +3017,16 @@ func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
 			car.progress = 0.0
 			car["exiting"] = false
 			continue
-
-		var is_exiting: bool = bool(car.get("exiting", false))
+		if is_entering_west and oc2 != null and not CityState.is_road_like(tgt_check):
+			# Keep heading toward the gateway tile if (oc2.x + 1, oc2.y) was bulldozed mid-entry
+			car.tx = int(oc2.x)
+			car.ty = int(oc2.y)
+		elif not is_exiting and not is_entering_west and not CityState.is_road_like(tgt_check):
+			var nbs_fix := _get_road_neighbors(city, int(car.x), int(car.y))
+			var nxt_fix: Dictionary = nbs_fix[_rng.randi_range(0, nbs_fix.size() - 1)] if not nbs_fix.is_empty() else tile
+			car.tx = int(nxt_fix.x)
+			car.ty = int(nxt_fix.y)
+			car.progress = 0.0
 		if not paused:
 			var ratio: float = float(tile.traffic) / float(Transit.get_road_capacity(tile))
 			var slowdown: float = 0.35 if ratio > 0.9 else (0.65 if ratio > 0.55 else 1.0)
@@ -2733,14 +3119,10 @@ func _create_person_node(coat_col: Color) -> Node3D:
 func sync_people(city: Dictionary, dt: float, paused: bool, time_sec: float) -> void:
 	if people_root == null:
 		return
-	var walkways: Array = []
-	var w: int = int(city.width)
-	var h: int = int(city.height)
-	for y in range(h):
-		for x in range(w):
-			var t: Dictionary = city.grid[y][x]
-			if (CityState.is_road_like(t) and bool(t.connected)) or t.type == Constants.TILE_TYPE.PARK:
-				walkways.append(t)
+	var walkways: Array = _cached_walkways
+	if walkways.is_empty():
+		_refresh_nav_caches(city)
+		walkways = _cached_walkways
 
 	var pop: int = int(city.metrics.population)
 	if walkways.is_empty() or pop <= 0:
@@ -2788,6 +3170,13 @@ func sync_people(city: Dictionary, dt: float, paused: bool, time_sec: float) -> 
 			p.ty = int(st.y)
 			p.progress = 0.0
 			continue
+		var tgt_w: Variant = CityState.get_tile(city, int(p.tx), int(p.ty))
+		if tgt_w == null or (not (CityState.is_road_like(tgt_w) and bool(tgt_w.connected)) and tgt_w.type != Constants.TILE_TYPE.PARK):
+			var nbs_w := _get_walk_neighbors(city, int(p.x), int(p.y))
+			var nxt_w: Dictionary = nbs_w[_rng.randi_range(0, nbs_w.size() - 1)] if not nbs_w.is_empty() else tile
+			p.tx = int(nxt_w.x)
+			p.ty = int(nxt_w.y)
+			p.progress = 0.0
 
 		if not paused:
 			p.progress = float(p.progress) + dt * float(p.speed)
@@ -2845,25 +3234,33 @@ func update_animations(dt: float, paused: bool, time_sec: float) -> void:
 				node.rotation.z = -(time_sec * float(r.speed) + float(r.phase))
 
 	for s in _smoke_puffs:
-		var node: Node3D = s.node
-		if is_instance_valid(node):
+		var node: MeshInstance3D = s.node as MeshInstance3D
+		if node != null and is_instance_valid(node):
 			var puff: float = fmod(time_sec * 0.55 + float(s.phase), 1.0)
 			var origin: Vector3 = s.origin
 			node.position = origin + Vector3(puff * 0.55, puff * 0.95, -puff * 0.25)
-			var sc: float = (0.7 + puff * 1.4) * (1.0 - puff * 0.35)
-			node.scale = Vector3.ONE * maxf(0.15, sc)
+			var fade_t: float = 1.0 - maxf(0.0, (puff - 0.65) / 0.35) * 0.55
+			var sc: float = (0.7 + puff * 1.35) * fade_t
+			node.scale = Vector3.ONE * maxf(0.10, sc)
+			if not _smoke_stage_mats.is_empty():
+				var st_idx: int = 0 if puff < 0.35 else (1 if puff < 0.72 else 2)
+				node.material_override = _smoke_stage_mats[st_idx]
 
 	var show_house_smoke: bool = (_current_season >= 2 or _evening_factor > 0.35)
 	for hs in _house_smoke_puffs:
-		var hnode: Node3D = hs.node
-		if is_instance_valid(hnode):
+		var hnode: MeshInstance3D = hs.node as MeshInstance3D
+		if hnode != null and is_instance_valid(hnode):
 			hnode.visible = show_house_smoke
 			if show_house_smoke:
 				var hp: float = fmod(time_sec * 0.38 + float(hs.phase), 1.0)
 				var horig: Vector3 = hs.origin
 				hnode.position = horig + Vector3(hp * 0.32, hp * 0.62, -hp * 0.14)
-				var hsc: float = (0.55 + hp * 1.15) * (1.0 - hp * 0.45)
-				hnode.scale = Vector3.ONE * maxf(0.12, hsc)
+				var hfade: float = 1.0 - maxf(0.0, (hp - 0.65) / 0.35) * 0.60
+				var hsc: float = (0.55 + hp * 1.10) * hfade
+				hnode.scale = Vector3.ONE * maxf(0.08, hsc)
+				if not _house_smoke_stage_mats.is_empty():
+					var h_idx: int = 0 if hp < 0.35 else (1 if hp < 0.72 else 2)
+					hnode.material_override = _house_smoke_stage_mats[h_idx]
 
 	for j in _fountain_jets:
 		var node: Node3D = j.node
@@ -2881,7 +3278,26 @@ func update_animations(dt: float, paused: bool, time_sec: float) -> void:
 		_story_boat.position.y = _boat_base_y + sin(time_sec * 1.6) * 0.035
 		_story_boat.rotation.z = sin(time_sec * 1.1) * 0.06
 
-	# Sailing river boats gliding smoothly downstream along river centerline
+	# Cozy story campfire flame flicker & rising smoke wisps
+	for cf in _campfire_flames:
+		var fn: Node3D = cf.node
+		if is_instance_valid(fn):
+			var flk: float = 0.88 + sin(time_sec * 11.5) * 0.14 + cos(time_sec * 17.3) * 0.08
+			fn.scale = Vector3(1.0 + (flk - 1.0) * 0.35, flk, 1.0 + (flk - 1.0) * 0.35)
+			fn.position.y = float(cf.base_y) + (flk - 1.0) * 0.04
+	for cs in _campfire_smoke:
+		var csn: MeshInstance3D = cs.node as MeshInstance3D
+		if csn != null and is_instance_valid(csn):
+			var cp: float = fmod(time_sec * 0.34 + float(cs.phase), 1.0)
+			var corig: Vector3 = cs.origin
+			csn.position = corig + Vector3(cp * 0.28, cp * 0.65, -cp * 0.16)
+			var cfade: float = 1.0 - maxf(0.0, (cp - 0.65) / 0.35) * 0.60
+			csn.scale = Vector3.ONE * maxf(0.08, (0.50 + cp * 1.05) * cfade)
+			if not _house_smoke_stage_mats.is_empty():
+				var c_idx: int = 0 if cp < 0.35 else (1 if cp < 0.72 else 2)
+				csn.material_override = _house_smoke_stage_mats[c_idx]
+
+	# Sailing river boats gliding smoothly downstream along extended river centerline
 	if _river_path.size() >= 3:
 		var seg_count: int = _river_path.size() - 1
 		for rb in _river_boats:
@@ -2896,6 +3312,7 @@ func update_animations(dt: float, paused: bool, time_sec: float) -> void:
 			var p0: Vector3 = _river_path[i0]
 			var p1: Vector3 = _river_path[i0 + 1]
 			var bpos := p0.lerp(p1, frac)
+			bnode.visible = is_river_boat_visible(bpos.z, _world_h_cache)
 			bpos.y += sin(time_sec * 2.2 + float(rb.phase)) * 0.018
 			bnode.position = bpos
 			bnode.rotation.y = atan2(p1.x - p0.x, p1.z - p0.z)
@@ -3155,15 +3572,30 @@ func update_overlay(city: Dictionary, overlay_id: String) -> void:
 
 func _create_transit_vehicle_node(kind: String) -> Node3D:
 	var veh := Node3D.new()
-	var col: Color = Color("#5d846c") if kind == "bus" else Color("#526d8a")
+	var is_tram: bool = (kind == "tram")
+	var col: Color = Color("#5d846c") if not is_tram else Color("#526d8a")
 	var trim_col: Color = Color("#e8dfd0")
 	var body_mat := _get_mat("tr_body_%s" % kind, col, 0.42, 0.12)
 	var trim_mat := _get_mat("tr_trim", trim_col, 0.5)
 	var glass_mat := _get_mat("car_cabin", Color("#1e293b"), 0.25, 0.3)
-	var length: float = 0.66 if kind == "bus" else 0.92
-	_add_box(veh, Vector3(0.30, 0.20, length), Vector3(0.0, 0.15, 0.0), body_mat)
-	_add_box(veh, Vector3(0.31, 0.06, length - 0.08), Vector3(0.0, 0.19, 0.0), glass_mat)
-	_add_box(veh, Vector3(0.28, 0.04, length - 0.04), Vector3(0.0, 0.27, 0.0), trim_mat)
+	var metal_mat := _get_mat("tram_rail_steel", Color("#6c737c"), 0.45, 0.65)
+	var width: float = 0.34 if is_tram else 0.30
+	var length: float = 0.92 if is_tram else 0.66
+	_add_box(veh, Vector3(width, 0.20, length), Vector3(0.0, 0.15, 0.0), body_mat)
+	_add_box(veh, Vector3(width + 0.01, 0.06, length - 0.08), Vector3(0.0, 0.19, 0.0), glass_mat)
+	_add_box(veh, Vector3(width + 0.015, 0.025, length + 0.01), Vector3(0.0, 0.115, 0.0), trim_mat)
+	_add_box(veh, Vector3(width - 0.02, 0.04, length - 0.04), Vector3(0.0, 0.27, 0.0), trim_mat)
+	if is_tram:
+		# Overhead pantograph bow and warm front destination signboard
+		var p1 := _add_box(veh, Vector3(0.025, 0.18, 0.025), Vector3(0.0, 0.36, -0.08), metal_mat)
+		p1.rotation.x = deg_to_rad(28.0)
+		var p2 := _add_box(veh, Vector3(0.025, 0.18, 0.025), Vector3(0.0, 0.36, 0.08), metal_mat)
+		p2.rotation.x = deg_to_rad(-28.0)
+		_add_box(veh, Vector3(0.22, 0.025, 0.03), Vector3(0.0, 0.45, 0.0), metal_mat)
+		_add_box(veh, Vector3(0.18, 0.035, 0.025), Vector3(0.0, 0.245, length * 0.5 + 0.008), _headlight_mat)
+	else:
+		# Compact rooftop AC pod for buses
+		_add_box(veh, Vector3(0.18, 0.045, 0.24), Vector3(0.0, 0.305, -0.04), trim_mat)
 	_add_box(veh, Vector3(0.07, 0.05, 0.03), Vector3(-0.09, 0.10, length * 0.5 + 0.01), _headlight_mat)
 	_add_box(veh, Vector3(0.07, 0.05, 0.03), Vector3(0.09, 0.10, length * 0.5 + 0.01), _headlight_mat)
 	_add_box(veh, Vector3(0.07, 0.04, 0.025), Vector3(-0.09, 0.10, -length * 0.5 - 0.01), _taillight_mat)
@@ -3194,9 +3626,18 @@ func sync_transit_vehicles(city: Dictionary, dt: float, paused: bool) -> void:
 			(_transit_nodes[i] as Node3D).visible = false
 			continue
 		var st: Dictionary = _transit_states[i]
+		var kind_s: String = str(rt.kind)
+		if str(st.get("kind", "")) != kind_s:
+			# Route kind changed at index (e.g. bus route removed while tram remained)
+			(_transit_nodes[i] as Node3D).queue_free()
+			var rebuilt := _create_transit_vehicle_node(kind_s)
+			transit_root.add_child(rebuilt)
+			_transit_nodes[i] = rebuilt
+			st["kind"] = kind_s
+			st["lane"] = Vector3.ZERO
 		var seg: int = posmod(int(st.seg), path.size())
 		if not paused:
-			var speed: float = 0.95 if str(rt.kind) == "bus" else 1.25
+			var speed: float = 0.95 if kind_s == "bus" else 1.25
 			st.t = float(st.t) + dt * speed
 			if float(st.t) >= 1.0:
 				st.t = 0.0
@@ -3222,7 +3663,8 @@ func sync_transit_vehicles(city: Dictionary, dt: float, paused: bool) -> void:
 			cur_yaw = lerp_angle(cur_yaw, target_yaw, clampf(dt * 8.0, 0.0, 1.0)) if not paused else target_yaw
 			st["yaw"] = cur_yaw
 			vn.rotation.y = cur_yaw
-			var right_lane := Vector3(-dir.z, 0.0, dir.x).normalized() * 0.28
+			var lane_off: float = get_transit_lane_offset(kind_s)
+			var right_lane := Vector3(-dir.z, 0.0, dir.x).normalized() * lane_off
 			st["lane"] = right_lane
 			pos += right_lane
 		else:
