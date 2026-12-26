@@ -162,6 +162,20 @@ func _init() -> void:
 	_assert(CityRenderer3D.get_target_msaa(2, false) == Viewport.MSAA_4X, "high desktop quality uses 4X")
 	_assert(CityRenderer3D.get_target_msaa(2, true) == Viewport.MSAA_2X, "high WebGL quality caps at 2X")
 
+	# 8. Gateway gantry clearance & bridge pedestrian sidewalk inside railings
+	var gw := CityRenderer3D.get_gateway_gantry_layout()
+	var post_half: float = float(gw.post_offset_z)
+	var board_half: float = float(gw.board_width_z) * 0.5
+	_assert(post_half > 0.85 and post_half <= 1.12, "gateway gantry posts flank avenue cleanly")
+	_assert(board_half <= post_half + 0.08, "gateway signboard stays inside gantry span without intruding on tent")
+	_assert(float(gw.board_y) - float(gw.board_height) * 0.5 >= 1.2, "gateway gantry clears buses/trams")
+	var bridge_st := {"type": Constants.TILE_TYPE.BRIDGE, "road_tier": 0}
+	var street_st := {"type": Constants.TILE_TYPE.ROAD, "road_tier": 0}
+	var hwy_st := {"type": Constants.TILE_TYPE.ROAD, "road_tier": 2}
+	_assert(CityRenderer3D.get_sidewalk_offset(bridge_st) < 0.56, "bridge pedestrians stay inside railings")
+	_assert(CityRenderer3D.get_sidewalk_offset(street_st) >= 0.58, "street pedestrians walk on curb")
+	_assert(CityRenderer3D.get_sidewalk_offset(hwy_st) >= 0.85, "highway pedestrians walk on outer shoulder")
+
 	rend.free()
 
 	if _failed:
