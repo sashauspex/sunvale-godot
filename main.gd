@@ -295,6 +295,8 @@ func _advance_month() -> void:
 				_show_status(str((elog2[elog2.size() - 1] as Dictionary).get("text", "")))
 	_check_pending_event_pause()
 	renderer.sync_city_tiles(city)
+	if not showed_toast and audio != null and renderer.get_last_growth_count() > 0:
+		audio.play_growth()
 	renderer.sync_season(city)
 	_overlay_dirty = true
 	_refresh_hud()

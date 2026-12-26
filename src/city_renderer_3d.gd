@@ -122,6 +122,7 @@ var _world_h_cache: float = float(Constants.GRID_HEIGHT) * TILE_SIZE
 var _campfire_flames: Array = []
 var _campfire_smoke: Array = []
 var _camp_flags: Array = []
+var _last_growth_count: int = 0
 var _rng := RandomNumberGenerator.new()
 
 # Cached materials
@@ -1738,11 +1739,16 @@ func _refresh_nav_caches(city: Dictionary) -> void:
 				_cached_walkways.append(t)
 
 
+func get_last_growth_count() -> int:
+	return _last_growth_count
+
+
 func sync_city_tiles(city: Dictionary) -> void:
 	_rebuild_tram_rail_lookup(city)
 	var w: int = int(city.width)
 	var h: int = int(city.height)
 	var rebuilt_any := false
+	_last_growth_count = 0
 
 	for y in range(h):
 		for x in range(w):
@@ -1754,6 +1760,7 @@ func sync_city_tiles(city: Dictionary) -> void:
 				var is_zone: bool = td.type in [Constants.TILE_TYPE.RESIDENTIAL, Constants.TILE_TYPE.COMMERCIAL, Constants.TILE_TYPE.INDUSTRIAL]
 				if _initial_sync_done and is_zone and new_lvl >= 1 and prev_lvl >= 0 and new_lvl > prev_lvl:
 					_spawn_construction_scaffold(x, y, new_lvl)
+					_last_growth_count += 1
 				_tile_levels[y][x] = new_lvl if is_zone else -1
 				_tile_sigs[y][x] = sig
 				if _tile_nodes[y][x] != null:
@@ -3503,6 +3510,47 @@ func update_animations(dt: float, paused: bool, time_sec: float) -> void:
 			_firework_bursts.remove_at(fi)
 
 
+static func evaluate_drag_previews(city: Dictionary, preview_tiles: Array, tool_id: String) -> Array:
+	var out: Array = []
+	var spent: int = 0
+	var funds: int = int(city.funds)
+	for pt in preview_tiles:
+		if not (pt is Vector2i):
+			continue
+		var p: Vector2i = pt
+		if not CityState.in_bounds(city, p.x, p.y):
+			continue
+		var td: Dictionary = city.grid[p.y][p.x]
+		var ok_geom := false
+		var cost_t: int = 0
+		if tool_id == "avenue" or tool_id == "highway":
+			var req_t: int = 1 if tool_id == "avenue" else 2
+			if td.type == Constants.TILE_TYPE.EMPTY or (CityState.is_road_like(td) and Transit.get_road_tier(td) < req_t):
+				ok_geom = true
+				cost_t = Transit.get_road_build_cost(td, req_t)
+		elif tool_id == "bus_stop" or tool_id == "tram_stop":
+			var sk: String = "bus" if tool_id == "bus_stop" else "tram"
+			if Transit.is_stop_unlocked(city, sk) and CityState.is_road_like(td) and bool(td.connected) and str(td.get("transit_stop", "")) != sk:
+				ok_geom = true
+				cost_t = int((Transit.STOP_META[sk] as Dictionary).cost)
+		else:
+			var check := CityState.can_place_tool(city, p.x, p.y, tool_id)
+			ok_geom = bool(check.ok)
+			cost_t = int(check.cost)
+		var can_afford: bool = ok_geom and (funds >= spent + cost_t)
+		if can_afford:
+			spent += cost_t
+		out.append({"pos": p, "ok": can_afford, "cost": cost_t})
+	return out
+
+
+func _disable_subtree_shadows(node: Node) -> void:
+	if node is GeometryInstance3D:
+		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for ch in node.get_children():
+		_disable_subtree_shadows(ch)
+
+
 func update_cursor_and_previews(city: Dictionary, state: Dictionary) -> void:
 	for c in cursor_root.get_children():
 		c.queue_free()
@@ -3511,28 +3559,10 @@ func update_cursor_and_previews(city: Dictionary, state: Dictionary) -> void:
 	var hover: Variant = state.hover_tile
 	var preview_tiles: Array = state.preview_tiles
 
-	# Preview tiles during drag-painting
-	for pt in preview_tiles:
-		if not (pt is Vector2i):
-			continue
-		var p: Vector2i = pt
-		if not CityState.in_bounds(city, p.x, p.y):
-			continue
-		var check_ok := false
-		if tool_id == "avenue" or tool_id == "highway":
-			var req_t: int = 1 if tool_id == "avenue" else 2
-			var td: Dictionary = city.grid[p.y][p.x]
-			var cost_t: int = Transit.get_road_build_cost(td, req_t)
-			check_ok = (td.type == Constants.TILE_TYPE.EMPTY or (CityState.is_road_like(td) and Transit.get_road_tier(td) < req_t)) and int(city.funds) >= cost_t
-		elif tool_id == "bus_stop" or tool_id == "tram_stop":
-			var sk: String = "bus" if tool_id == "bus_stop" else "tram"
-			var td2: Dictionary = city.grid[p.y][p.x]
-			var scost: int = int((Transit.STOP_META[sk] as Dictionary).cost)
-			check_ok = Transit.is_stop_unlocked(city, sk) and CityState.is_road_like(td2) and bool(td2.connected) and str(td2.get("transit_stop", "")) != sk and int(city.funds) >= scost
-		else:
-			var check := CityState.can_place_tool(city, p.x, p.y, tool_id)
-			check_ok = bool(check.ok)
-		var mat := _preview_ok_mat if check_ok else _preview_bad_mat
+	# Preview tiles during drag-painting with cumulative budget check
+	for entry in evaluate_drag_previews(city, preview_tiles, tool_id):
+		var p: Vector2i = entry.pos
+		var mat := _preview_ok_mat if bool(entry.ok) else _preview_bad_mat
 		var t: Dictionary = city.grid[p.y][p.x]
 		var py: float = 0.04 if t.terrain != Constants.TERRAIN.WATER else -0.06
 		_add_box(cursor_root, Vector3(TILE_SIZE * 0.92, 0.08, TILE_SIZE * 0.92), Vector3((float(p.x) + 0.5) * TILE_SIZE, py, (float(p.y) + 0.5) * TILE_SIZE), mat)
@@ -3580,6 +3610,7 @@ func update_cursor_and_previews(city: Dictionary, state: Dictionary) -> void:
 			_add_box(cursor_root, Vector3(TILE_SIZE * 0.94, 0.09, 0.09), Vector3(cx, 0.06, cz + half), _radius_mat)
 			_add_box(cursor_root, Vector3(0.09, 0.09, TILE_SIZE * 0.94), Vector3(cx - half, 0.06, cz), _radius_mat)
 			_add_box(cursor_root, Vector3(0.09, 0.09, TILE_SIZE * 0.94), Vector3(cx + half, 0.06, cz), _radius_mat)
+	_disable_subtree_shadows(cursor_root)
 
 
 func _get_overlay_mat(key: String, col: Color) -> StandardMaterial3D:
@@ -3692,6 +3723,7 @@ func update_overlay(city: Dictionary, overlay_id: String) -> void:
 					_add_cyl(overlay_root, 0.55, 0.55, 0.28, Vector3(cx, 0.22, cz), _get_overlay_mat("ov_trst_%s" % stop_k, scol), 12)
 				elif bool(tile.get("transit_covered", false)):
 					_add_box(overlay_root, Vector3(TILE_SIZE * 0.90, 0.05, TILE_SIZE * 0.90), Vector3(cx, 0.05, cz), _get_overlay_mat("ov_trst_cov", Color(0.26, 0.62, 0.66, 0.40)))
+	_disable_subtree_shadows(overlay_root)
 
 
 func _create_transit_vehicle_node(kind: String) -> Node3D:

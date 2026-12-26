@@ -188,6 +188,16 @@ func _init() -> void:
 	_assert(CityRenderer3D.get_transit_vehicle_count(4) == 1, "medium path spawns 1 vehicle")
 	_assert(CityRenderer3D.get_transit_vehicle_count(8) == 2, "long path (>=8) spawns 2 spaced vehicles")
 
+	# 10. Task 5: cumulative drag preview marks unaffordable tail red
+	var drag_city := Sim.create_city(2026, 24, 18, false)
+	drag_city.funds = 40
+	for dx in [2, 3, 4]:
+		CityState.get_tile(drag_city, dx, 5).terrain = Constants.TERRAIN.GRASS
+	var prev_res := CityRenderer3D.evaluate_drag_previews(drag_city, [Vector2i(2, 5), Vector2i(3, 5), Vector2i(4, 5)], Constants.TOOLS.ROAD)
+	_assert(prev_res.size() == 3, "evaluate_drag_previews returns entry per valid tile")
+	_assert(bool(prev_res[0].ok) and bool(prev_res[1].ok), "first two roads ($30 <= $40) preview green")
+	_assert(not bool(prev_res[2].ok), "third road ($45 > $40) previews red")
+
 	rend.free()
 
 	if _failed:
