@@ -24,6 +24,7 @@ const CityState = preload("res://src/city_state.gd")
 const Sim = preload("res://src/sim.gd")
 const Story = preload("res://src/story.gd")
 const Transit = preload("res://src/transit.gd")
+const HistoryChart = preload("res://src/history_chart.gd")
 
 const PANEL_BG := Color(0.11, 0.10, 0.11, 0.82)
 const PANEL_BORDER := Color(0.85, 0.78, 0.68, 0.36)
@@ -67,6 +68,7 @@ var _goal_title: Label
 var _goal_next: Label
 var _goal_bar: ProgressBar
 var _goal_note: Label
+var _modifiers_label: Label
 var _event_log_label: Label
 
 # Right inspector
@@ -84,9 +86,15 @@ var _modal_budget: Control
 var _tax_slider: HSlider
 var _tax_val_label: Label
 var _bud_labels: Dictionary = {}
+var _bud_mods_label: Label
+var _history_chart: HistoryChart
+var _hist_caption_label: Label
 
 var _modal_save: Control
 var _save_status_label: Label
+var _btn_sound: Button
+var _dc_btn: Button
+var _q_btns: Array = []
 
 var _modal_help: Control
 
@@ -399,13 +407,13 @@ func _build_top_bar() -> void:
 	btn_city.pressed.connect(func() -> void: _modal_save.visible = true)
 	hbox.add_child(btn_city)
 
-	var btn_sound := _btn("Звук", 11, true, "Включить или выключить звук и эмбиент")
-	btn_sound.button_pressed = true
-	btn_sound.toggled.connect(func(on: bool) -> void:
-		btn_sound.text = "Звук" if on else "Тихо"
+	_btn_sound = _btn("Звук", 11, true, "Включить или выключить звук и эмбиент")
+	_btn_sound.button_pressed = true
+	_btn_sound.toggled.connect(func(on: bool) -> void:
+		_btn_sound.text = "Звук" if on else "Тихо"
 		sound_toggled.emit(on)
 	)
-	hbox.add_child(btn_sound)
+	hbox.add_child(_btn_sound)
 
 	var btn_help := _btn("?", 12, false, "Руководство мэра")
 	btn_help.pressed.connect(func() -> void: _modal_help.visible = true)
@@ -495,6 +503,11 @@ func _build_left_stack() -> void:
 	_goal_note = _label("Цель: население 60 — грант $250", 11, TEXT_MAIN)
 	_goal_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	gv.add_child(_goal_note)
+
+	_modifiers_label = _label("", 10, TEXT_ACCENT)
+	_modifiers_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_modifiers_label.visible = false
+	gv.add_child(_modifiers_label)
 
 	_event_log_label = _label("", 10, TEXT_MUTED)
 	_event_log_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -652,6 +665,23 @@ func _build_modals() -> void:
 		lr.add_child(vl)
 		_bud_labels[str(row_def.k)] = vl
 
+	_bud_mods_label = _label("", 10, TEXT_ACCENT)
+	_bud_mods_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_bud_mods_label.visible = false
+	bb.add_child(_bud_mods_label)
+
+	bb.add_child(HSeparator.new())
+	var hist_head := HBoxContainer.new()
+	bb.add_child(hist_head)
+	var hist_title := _label("Динамика за 36 мес", 11, TEXT_ACCENT)
+	hist_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hist_head.add_child(hist_title)
+	_hist_caption_label = _label("Население · Казна", 10, TEXT_MUTED)
+	hist_head.add_child(_hist_caption_label)
+	_history_chart = HistoryChart.new()
+	_history_chart.custom_minimum_size = Vector2(0.0, 68.0)
+	bb.add_child(_history_chart)
+
 	# Save / City modal
 	var sm := _make_modal_backdrop("Город и сохранения", 400.0, true)
 	_modal_save = sm.backdrop
@@ -696,27 +726,25 @@ func _build_modals() -> void:
 	q_row.add_theme_constant_override("separation", 6)
 	sb.add_child(q_row)
 	var q_defs := [{"lvl": 0, "t": "Низкое"}, {"lvl": 1, "t": "Среднее"}, {"lvl": 2, "t": "Высокое"}]
-	var q_btns: Array = []
+	_q_btns.clear()
 	for qd in q_defs:
 		var qlvl: int = int(qd.lvl)
 		var qb := _btn(str(qd.t), 11, true)
 		qb.button_pressed = (qlvl == 2)
 		qb.pressed.connect(func() -> void:
-			for other in q_btns:
-				(other as Button).button_pressed = false
-			qb.button_pressed = true
+			set_quality_selection(qlvl)
 			quality_changed.emit(qlvl)
 		)
 		q_row.add_child(qb)
-		q_btns.append(qb)
+		_q_btns.append(qb)
 
-	var dc_btn := _btn("Цикл дня и заката: вкл", 11, true, "Плавный цикл суток или постоянный мягкий закат")
-	dc_btn.button_pressed = true
-	dc_btn.toggled.connect(func(on: bool) -> void:
-		dc_btn.text = "Цикл дня и заката: вкл" if on else "Цикл дня и заката: выкл (закат)"
+	_dc_btn = _btn("Цикл дня и заката: вкл", 11, true, "Плавный цикл суток или постоянный мягкий закат")
+	_dc_btn.button_pressed = true
+	_dc_btn.toggled.connect(func(on: bool) -> void:
+		_dc_btn.text = "Цикл дня и заката: вкл" if on else "Цикл дня и заката: выкл (закат)"
 		day_cycle_toggled.emit(on)
 	)
-	sb.add_child(dc_btn)
+	sb.add_child(_dc_btn)
 
 	_save_status_label = _label("", 11, TEXT_POS)
 	sb.add_child(_save_status_label)
@@ -806,6 +834,43 @@ func close_all_modals() -> bool:
 func set_save_status(msg: String) -> void:
 	if _save_status_label != null:
 		_save_status_label.text = msg
+
+
+func set_quality_selection(level: int) -> void:
+	var clamped: int = clampi(level, 0, 2)
+	for i in range(_q_btns.size()):
+		var b: Button = _q_btns[i]
+		b.set_pressed_no_signal(i == clamped)
+
+
+func set_day_cycle_selection(enabled: bool) -> void:
+	if _dc_btn != null:
+		_dc_btn.set_pressed_no_signal(enabled)
+		_dc_btn.text = "Цикл дня и заката: вкл" if enabled else "Цикл дня и заката: выкл (закат)"
+
+
+func set_sound_selection(enabled: bool) -> void:
+	if _btn_sound != null:
+		_btn_sound.set_pressed_no_signal(enabled)
+		_btn_sound.text = "Звук" if enabled else "Тихо"
+
+
+static func format_modifiers_text(city: Dictionary) -> String:
+	var mods: Array = city.get("modifiers", [])
+	if mods.is_empty():
+		return ""
+	var parts: Array = []
+	for m in mods:
+		if not (m is Dictionary):
+			continue
+		var md: Dictionary = m
+		var hap: int = int(md.get("happiness", 0))
+		var left: int = int(md.get("months_left", md.get("monthsLeft", 0)))
+		var sign_s: String = "+" if hap >= 0 else ""
+		parts.append("%s (%s%d, %d мес)" % [str(md.get("label", "Событие")), sign_s, hap, left])
+	if parts.is_empty():
+		return ""
+	return "Эффекты: " + " · ".join(parts)
 
 
 func _set_demand_bar(key: String, val: int) -> void:
@@ -1044,6 +1109,11 @@ func refresh(city: Dictionary, state: Dictionary) -> void:
 		_goal_note.text = "Все главы истории пройдены!"
 	_goal_bar.value = float(goal.progress) * 100.0
 
+	var mods_txt := format_modifiers_text(city)
+	if _modifiers_label != null:
+		_modifiers_label.text = mods_txt
+		_modifiers_label.visible = not mods_txt.is_empty() and not _is_compact_layout
+
 	var elog: Array = city.get("event_log", [])
 	var log_lines: Array = []
 	for i in range(elog.size() - 1, maxi(-1, elog.size() - 4), -1):
@@ -1067,10 +1137,42 @@ func refresh(city: Dictionary, state: Dictionary) -> void:
 	elif cur_tool == "tram_stop":
 		_tool_hint.text = "Трамвайная остановка ($120, $12/мес, откр. на «Городе» 700 жит.): максимум пропускной способности."
 
-	# Status toast
+	# Status toast or live drag-build cost preview
 	var smsg: String = str(state.status_msg)
-	_status_label.text = smsg
-	_status_label.visible = not smsg.is_empty()
+	var prev_arr: Array = state.get("preview_tiles", [])
+	if bool(state.get("is_painting", false)) and not prev_arr.is_empty():
+		var est := Sim.compute_drag_cost(city, prev_arr, cur_tool)
+		var vcnt: int = int(est.valid_count)
+		var ecost: int = int(est.cost)
+		if vcnt > 0:
+			var t_name: String = str(tmeta.get("label", cur_tool))
+			if cur_tool == "avenue":
+				t_name = "Авеню"
+			elif cur_tool == "highway":
+				t_name = "Шоссе"
+			elif cur_tool == "bus_stop":
+				t_name = "Автобус"
+			elif cur_tool == "tram_stop":
+				t_name = "Трамвай"
+			if bool(est.affordable):
+				_status_label.text = "%s: %d кл. · $%d (остаток $%d)" % [t_name, vcnt, ecost, int(city.funds) - ecost]
+				_status_label.add_theme_color_override("font_color", TEXT_ACCENT)
+			else:
+				_status_label.text = "Не хватает средств: $%d для %d кл. (в казне $%d)" % [ecost, vcnt, int(city.funds)]
+				_status_label.add_theme_color_override("font_color", TEXT_NEG)
+			_status_label.visible = true
+		elif not str(est.reason).is_empty():
+			_status_label.text = str(est.reason)
+			_status_label.add_theme_color_override("font_color", TEXT_WARN)
+			_status_label.visible = true
+		else:
+			_status_label.text = smsg
+			_status_label.add_theme_color_override("font_color", TEXT_ACCENT)
+			_status_label.visible = not smsg.is_empty()
+	else:
+		_status_label.text = smsg
+		_status_label.add_theme_color_override("font_color", TEXT_ACCENT)
+		_status_label.visible = not smsg.is_empty()
 
 	# Budget modal values
 	if _tax_slider != null:
@@ -1089,6 +1191,14 @@ func refresh(city: Dictionary, state: Dictionary) -> void:
 		var nl: Label = _bud_labels["net"]
 		nl.text = "%s$%d/мес" % ["+" if net >= 0 else "", net]
 		nl.add_theme_color_override("font_color", TEXT_POS if net >= 0 else TEXT_NEG)
+		if _bud_mods_label != null:
+			_bud_mods_label.text = mods_txt
+			_bud_mods_label.visible = not mods_txt.is_empty()
+		if _history_chart != null:
+			var hist: Array = city.get("history", [])
+			_history_chart.set_history(hist)
+			if _hist_caption_label != null:
+				_hist_caption_label.text = "Население (зел.) · Казна (зол.)" if hist.size() >= 2 else "Накопится со 2-го месяца"
 
 	_update_inspector(city, state)
 	_sync_event_modal(city)
