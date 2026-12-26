@@ -293,7 +293,7 @@ func _apply_responsive_layout() -> void:
 	if vp == null:
 		return
 	var sz: Vector2 = vp.get_visible_rect().size
-	_is_compact_layout = (sz.x < 860.0)
+	_is_compact_layout = (sz.x < 860.0) or (sz.y > sz.x * 1.15)
 	var btn_h: float = 38.0 if _is_compact_layout else 0.0
 
 	for b in _tool_buttons.values():

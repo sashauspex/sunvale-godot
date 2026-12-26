@@ -253,7 +253,7 @@ Muse установила Godot 4.8 headless, тестовая сцена с з�
 - [x] **Задача 3 — Живой город и визуальный полиш (приглушённая палитра):** пешеходные переходы на перекрёстках, рельсы трамвая на активных маршрутах, 3-ступенчатое плавное затухание дыма фабрик и домов.
 - [x] **Задача 4 — UX, модификаторы событий, график трендов, стоимость мазка и сохранение настроек:** превью стоимости/количества клеток при перетаскивании, показ временных модификаторов счастья в HUD/бюджете, график истории за 36 мес (`Control._draw()`), фикс `ESC` при активном событии, сохранение качества/цикла дня/звука в `user://sunvale_settings.cfg`.
 - [x] **Задача 5 — Windows-экспорт workflow и расширенные автотесты:** `.github/workflows/windows-release.yml` (`workflow_dispatch`), автотест `tests/test_renderer_logic.gd` и расширение `test_transit.gd` / `test_ui_smoke.gd`.
-- [ ] **Задача 6 — Проверка живого Web-билда (Playwright) / статический аудит и актуализация `PORTING.md`.**
+- [x] **Задача 6 — Проверка живого Web-билда (Playwright) / статический аудит и актуализация `PORTING.md`.**
 
 ## 2026-12-25 — Четвёртый запуск, Задача 1: CI PR-гейт, стык въезда, окна/дормеры крыш и поворот зданий
 - **CI на каждый PR** ([pages.yml](.github/workflows/pages.yml)): добавлен триггер `pull_request` для `main` и отдельная job `test`, которая ставит Godot 4.8 headless (без тяжелых шаблонов экспорта) и автоматически запускает все `tests/test_*.gd`. Задачи `build` (Web export) и `deploy` (GitHub Pages) запускаются только на `push` / `workflow_dispatch` после успешного прохождения `test`.
@@ -300,3 +300,15 @@ Muse установила Godot 4.8 headless, тестовая сцена с з�
 - Добавлен автотест [test_renderer_logic.gd](tests/test_renderer_logic.gd) (автоматически подхватывается CI PR-гейтом): проверяет `get_road_facing_yaw` (S/E/N/W и приоритет подключённой дороги), `get_alert_beacon_spec` (высота по уровню, причины `disconnected` / `service_overloaded` / `power_overload` / `unpowered`) и `_compute_tile_sig` (перегрузки, `conn_road_mask`, `_tram_rail_tiles`).
 - Расширен [test_ui_smoke.gd](tests/test_ui_smoke.gd): проверки `Sim.compute_drag_cost`, `HudUI.format_modifiers_text`, `HistoryChart.set_history` и roundtrip настроек `ConfigFile` (`save_settings` / `load_settings`).
 - PR #30 (Задача 4) прошёл Godot 4.8 headless `test` job в CI (`run 51855858000`, 9 с).
+
+## 2026-12-25 — Четвёртый запуск, Задача 6: проверка Web-билда (Playwright), мобильный фикс и `PORTING.md`
+- **Статический аудит и паритет эталона:** проверены 19 GDScript-файлов (баланс скобок/строк, существование всех `res://` путей), 6/6 базовых констант (`GRID_WIDTH/HEIGHT`, `ROAD_CAPACITY`, `MAX_COMMUTE_STEPS`, `INITIAL_FUNDS`, `DEFAULT_TAX_RATE`) совпадают с `sunvale-city-builder/src/constants.js`.
+- **Проверка живого Web-билда (`https://sashauspex.github.io/sunvale-godot/`) в Playwright Chromium (SwiftShader WebGL):**
+  - `mobile 390×844`: HTTP `200`, `canvas_count = 1`, скриншот проверен — утверждённая приглушённая закатная палитра, глубокая сине-зелёная река, деревянная пристань, лодка, палатка каравана и лес выглядят аккуратно; подтвердился разрыв западного шоссе (уже исправлен в PR #27) и обнаружились чёрные полосы леттербоксинга сверху/снизу на портретном экране плюс заметный контраст шахматки `GRASS_SHADES`.
+  - В консоли WebGL зафиксированы 2 некритичных сообщения движка: `ERROR: Parameter "fd" is null. at: _font_is_multichannel_signed_distance_field (modules/text_server_adv/text_server_adv.cpp:2699)` (вероятно шрифт по умолчанию на `Label3D` или символы `⚡`/`✚` в Godot 4.8 Web — оставлено в бэклоге).
+  - `desktop 1280×720`: `Page.screenshot` превысил таймаут 30 с под программным SwiftShader (WebGL MSAA 4X).
+- **Исправления по итогам проверки:**
+  - [project.godot](project.godot): добавлен `window/stretch/aspect="expand"` (убирает чёрные полосы на телефонах; добавлена проверка в [test_ui_smoke.gd](tests/test_ui_smoke.gd)).
+  - [hud_ui.gd](src/hud_ui.gd): `_is_compact_layout` теперь срабатывает и по портретной ориентации (`sz.y > sz.x * 1.15`).
+  - [city_renderer_3d.gd](src/city_renderer_3d.gd): смягчён контраст между 6 оттенками `GRASS_SHADES`, чтобы луг выглядел цельно без шахматного рисунка.
+- Обновлён [PORTING.md](PORTING.md). PR #31 (Задача 5) прошёл все **7/7** наборов тестов Godot 4.8 headless в CI (`run 51855955223`, 8 с).

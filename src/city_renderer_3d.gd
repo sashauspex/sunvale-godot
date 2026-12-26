@@ -8,12 +8,12 @@ const Transit = preload("res://src/transit.gd")
 const TILE_SIZE: float = 2.0
 
 const GRASS_SHADES := [
-	Color("#5c7f4c"),
-	Color("#547547"),
-	Color("#678a54"),
-	Color("#4e6f43"),
-	Color("#6f915c"),
-	Color("#597d4b"),
+	Color("#597c4a"),
+	Color("#557748"),
+	Color("#5d804d"),
+	Color("#537446"),
+	Color("#608350"),
+	Color("#577a49"),
 ]
 
 const ROOF_COLORS := [
