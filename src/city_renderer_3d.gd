@@ -121,6 +121,7 @@ var _cached_walkways: Array = []
 var _world_h_cache: float = float(Constants.GRID_HEIGHT) * TILE_SIZE
 var _campfire_flames: Array = []
 var _campfire_smoke: Array = []
+var _camp_flags: Array = []
 var _rng := RandomNumberGenerator.new()
 
 # Cached materials
@@ -134,6 +135,7 @@ var _win_unlit_mat: StandardMaterial3D
 var _win_lit_mats: Array = []
 var _win_slot_counter: int = 0
 var _headlight_mat: StandardMaterial3D
+var _headlight_beam_mat: StandardMaterial3D
 var _taillight_mat: StandardMaterial3D
 var _lamp_bulb_mat: StandardMaterial3D
 var _lamp_pool_mat: StandardMaterial3D
@@ -402,6 +404,23 @@ func _init_shared_materials() -> void:
 	_lamp_pool_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_lamp_pool_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	_lamp_pool_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var beam_img := Image.create_empty(32, 32, false, Image.FORMAT_RGBA8)
+	for by in range(32):
+		var v: float = float(by) / 31.0 # 0 = far tip (-Z in PlaneMesh default), 1 = lamp base
+		var fwd_fade: float = pow(v, 1.35)
+		var half_w: float = lerpf(0.95, 0.22, v)
+		for bx in range(32):
+			var ux: float = absf((float(bx) + 0.5) / 16.0 - 1.0)
+			var side_fade: float = clampf(1.0 - ux / maxf(0.05, half_w), 0.0, 1.0)
+			beam_img.set_pixel(bx, by, Color(1.0, 0.90, 0.68, fwd_fade * side_fade * side_fade))
+	_headlight_beam_mat = StandardMaterial3D.new()
+	_headlight_beam_mat.albedo_texture = ImageTexture.create_from_image(beam_img)
+	_headlight_beam_mat.albedo_color = Color(1.0, 0.90, 0.68, 0.0)
+	_headlight_beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_headlight_beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_headlight_beam_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_headlight_beam_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 	_smoke_mat = StandardMaterial3D.new()
 	_smoke_mat.albedo_color = Color(0.95, 0.84, 0.78, 0.58)
@@ -786,6 +805,8 @@ func _apply_day_cycle_visuals() -> void:
 	if _headlight_mat != null:
 		var h_ramp: float = smoothstep(0.15, 0.72, evening)
 		_headlight_mat.emission_energy_multiplier = lerpf(0.18, 2.25, h_ramp)
+	if _headlight_beam_mat != null:
+		_headlight_beam_mat.albedo_color = Color(1.0, 0.90, 0.68, get_headlight_beam_alpha(evening))
 	if _taillight_mat != null:
 		var t_ramp: float = smoothstep(0.15, 0.72, evening)
 		_taillight_mat.emission_energy_multiplier = lerpf(0.25, 1.65, t_ramp)
@@ -1072,7 +1093,9 @@ func _build_river_boats(city: Dictionary) -> void:
 		_add_box(boat, Vector3(0.42, 0.11, 0.92), Vector3(0.0, 0.02, 0.0), hull_mat)
 		_add_box(boat, Vector3(0.28, 0.10, 0.34), Vector3(0.0, 0.10, -0.10), cargo_mat)
 		_add_sphere(boat, 0.06, Vector3(0.0, 0.13, 0.24), _get_mat("boat_person", Color("#5d6d7e"), 0.85))
-		_add_box(boat, Vector3(0.32, 0.015, 0.65), Vector3(0.0, -0.025, -0.78), wake_mat)
+		for w_side in [-1.0, 1.0]:
+			var wk := _add_box(boat, Vector3(0.075, 0.012, 0.78), Vector3(w_side * 0.24, -0.025, -0.78), wake_mat, w_side * deg_to_rad(-18.0))
+			wk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		boats_root.add_child(boat)
 		_river_boats.append({
 			"node": boat,
@@ -1396,6 +1419,7 @@ func rebuild_city(city: Dictionary) -> void:
 	_house_smoke_puffs.clear()
 	_campfire_flames.clear()
 	_campfire_smoke.clear()
+	_camp_flags.clear()
 	_season_garlands.clear()
 	_story_boat = null
 	_story_camp_group = null
@@ -1575,6 +1599,15 @@ func _build_diorama_base(city: Dictionary) -> void:
 		_story_camp_cy = cy
 		_add_prism_roof(camp_grp, Vector3(0.85, 0.52, 1.05), Vector3(1.5, 0.26, tent_z), canvas_mat, deg_to_rad(18.0))
 		_add_box(camp_grp, Vector3(0.32, 0.20, 0.24), Vector3(2.3, 0.10, tent_z + 0.25), wood_mat)
+		# Gently swaying settler pennant flag by the caravan tent
+		_add_cyl(camp_grp, 0.018, 0.022, 1.15, Vector3(1.02, 0.575, tent_z - 0.52), wood_mat, 6)
+		var flag_pivot := Node3D.new()
+		flag_pivot.position = Vector3(1.02, 1.02, tent_z - 0.52)
+		camp_grp.add_child(flag_pivot)
+		var flag_mat := _get_mat("camp_pennant", Color("#b86b52"), 0.80)
+		var flag_cloth := _add_box(flag_pivot, Vector3(0.42, 0.18, 0.022), Vector3(0.21, 0.0, 0.0), flag_mat)
+		flag_cloth.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_camp_flags.append({"node": flag_pivot, "phase": 0.4})
 
 		# Cozy campfire ring + flickering amber flame + gentle smoke wisps
 		var fire_pos := Vector3(2.05, 0.0, tent_z - 0.55)
@@ -1636,6 +1669,7 @@ func _build_diorama_base(city: Dictionary) -> void:
 				_add_box(boat, Vector3(0.46, 0.14, 1.02), Vector3(0.0, 0.0, 0.0), hull_mat)
 				_add_cyl(boat, 0.02, 0.025, 0.72, Vector3(0.0, 0.38, 0.0), wood_mat, 6)
 				_add_box(boat, Vector3(0.03, 0.44, 0.38), Vector3(0.06, 0.46, -0.06), sail_mat, deg_to_rad(15.0))
+				_add_sphere(boat, 0.042, Vector3(0.0, 0.14, 0.44), _lamp_bulb_mat)
 				_story_boat = boat
 				_boat_base_y = boat.position.y
 				break
@@ -1930,6 +1964,41 @@ static func get_sidewalk_offset(tile: Variant) -> float:
 		# Keep pedestrians comfortably inside bridge balustrades (rail center = rw_p * 0.5 + 0.10)
 		return maxf(0.42, rw_p * 0.5 - 0.04)
 	return minf(0.90, rw_p * 0.5 + 0.07)
+
+
+static func get_headlight_beam_alpha(evening: float) -> float:
+	return 0.22 * smoothstep(0.20, 0.80, evening)
+
+
+static func get_transit_vehicle_count(path_len: int) -> int:
+	if path_len < 2:
+		return 0
+	return 2 if path_len >= 8 else 1
+
+
+static func resolve_car_segment(car: Dictionary, tile_size: float) -> Dictionary:
+	var p0 := Vector3((float(car.x) + 0.5) * tile_size, 0.0, (float(car.y) + 0.5) * tile_size)
+	var p1 := Vector3((float(car.tx) + 0.5) * tile_size, 0.0, (float(car.ty) + 0.5) * tile_size)
+	var dir := p1 - p0
+	var is_entering_west: bool = (not bool(car.get("exiting", false)) and float(car.get("progress", 0.0)) < 0.0)
+	if is_entering_west and dir.length_squared() < 0.001:
+		dir = Vector3(tile_size, 0.0, 0.0)
+		p1 = p0 + dir
+	return {"p0": p0, "p1": p1, "dir": dir}
+
+
+func _add_headlight_beam(parent: Node3D, z_front: float, width_f: float, len_f: float) -> void:
+	if _headlight_beam_mat == null:
+		return
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(width_f, len_f)
+	mi.mesh = pm
+	mi.material_override = _headlight_beam_mat
+	mi.rotation.y = PI
+	mi.position = Vector3(0.0, 0.018, z_front + len_f * 0.5)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
 
 
 static func get_road_facing_yaw(city: Dictionary, x: int, y: int) -> float:
@@ -2991,6 +3060,7 @@ func _create_car_node(col: Color) -> Node3D:
 	_add_box(car, Vector3(0.06, 0.045, 0.03), Vector3(0.07, 0.10, 0.22), _headlight_mat)
 	_add_box(car, Vector3(0.06, 0.04, 0.025), Vector3(-0.07, 0.10, -0.215), _taillight_mat)
 	_add_box(car, Vector3(0.06, 0.04, 0.025), Vector3(0.07, 0.10, -0.215), _taillight_mat)
+	_add_headlight_beam(car, 0.22, 0.38, 0.72)
 	return car
 
 
@@ -3106,8 +3176,14 @@ func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
 				else:
 					var neighbors := _get_road_neighbors(city, int(car.x), int(car.y))
 					if neighbors.is_empty():
-						car.tx = int(car.x)
-						car.ty = int(car.y)
+						if oc2 != null and int(car.x) == int(oc2.x) and int(car.y) == int(oc2.y):
+							car.tx = int(oc2.x) - 1
+							car.ty = int(oc2.y)
+							car["exiting"] = true
+							is_exiting = true
+						else:
+							car.tx = int(car.x)
+							car.ty = int(car.y)
 					else:
 						var forward: Array = []
 						for n in neighbors:
@@ -3121,15 +3197,16 @@ func sync_cars(city: Dictionary, dt: float, paused: bool) -> void:
 		var cnode: Node3D = _car_nodes[i]
 		is_exiting = bool(car.get("exiting", false))
 		cnode.visible = (float(car.progress) <= 17.5) if is_exiting else (float(car.progress) >= -17.5)
-		var p0 := Vector3((float(car.x) + 0.5) * TILE_SIZE, 0.0, (float(car.y) + 0.5) * TILE_SIZE)
-		var p1 := Vector3((float(car.tx) + 0.5) * TILE_SIZE, 0.0, (float(car.ty) + 0.5) * TILE_SIZE)
+		var seg_info := resolve_car_segment(car, TILE_SIZE)
+		var p0: Vector3 = seg_info.p0
+		var p1: Vector3 = seg_info.p1
 		var pos := p0.lerp(p1, float(car.progress))
 		var target_tile: Variant = CityState.get_tile(city, int(car.tx), int(car.ty))
 		var y_from: float = 0.22 if tile.type == Constants.TILE_TYPE.BRIDGE else 0.06
 		var y_to: float = 0.22 if (target_tile != null and target_tile.type == Constants.TILE_TYPE.BRIDGE) else 0.06
 		pos.y = lerpf(y_from, y_to, clampf(float(car.progress), 0.0, 1.0))
 
-		var dir := p1 - p0
+		var dir: Vector3 = seg_info.dir
 		if dir.length_squared() > 0.001:
 			var target_angle: float = atan2(dir.x, dir.z)
 			var cur_yaw: float = float(car.get("yaw", target_angle))
@@ -3319,6 +3396,11 @@ func update_animations(dt: float, paused: bool, time_sec: float) -> void:
 	if _story_boat != null and is_instance_valid(_story_boat):
 		_story_boat.position.y = _boat_base_y + sin(time_sec * 1.6) * 0.035
 		_story_boat.rotation.z = sin(time_sec * 1.1) * 0.06
+	for fl in _camp_flags:
+		var fln: Node3D = fl.node
+		if is_instance_valid(fln):
+			fln.rotation.y = sin(time_sec * 3.1 + float(fl.phase)) * 0.24
+			fln.scale.x = 0.92 + sin(time_sec * 5.2 + float(fl.phase)) * 0.08
 
 	# Cozy story campfire flame flicker & rising smoke wisps
 	for cf in _campfire_flames:
@@ -3652,6 +3734,7 @@ func _create_transit_vehicle_node(kind: String) -> Node3D:
 	_add_box(veh, Vector3(0.07, 0.05, 0.03), Vector3(0.09, 0.11, length * 0.5 + 0.01), _headlight_mat)
 	_add_box(veh, Vector3(0.07, 0.04, 0.025), Vector3(-0.09, 0.11, -length * 0.5 - 0.01), _taillight_mat)
 	_add_box(veh, Vector3(0.07, 0.04, 0.025), Vector3(0.09, 0.11, -length * 0.5 - 0.01), _taillight_mat)
+	_add_headlight_beam(veh, length * 0.5 + 0.01, 0.48 if is_tram else 0.42, 0.96 if is_tram else 0.82)
 	return veh
 
 
@@ -3659,26 +3742,42 @@ func sync_transit_vehicles(city: Dictionary, dt: float, paused: bool) -> void:
 	if transit_root == null:
 		return
 	var routes: Array = city.get("transit_routes", [])
-	while _transit_nodes.size() < routes.size():
-		var rt: Dictionary = routes[_transit_nodes.size()]
-		var vnode := _create_transit_vehicle_node(str(rt.kind))
+	var specs: Array = []
+	for rt in routes:
+		var path_r: Array = (rt as Dictionary).path
+		var kind_r: String = str((rt as Dictionary).kind)
+		var vcnt: int = get_transit_vehicle_count(path_r.size())
+		for vi in range(vcnt):
+			var init_seg: int = int(floor(float(vi * path_r.size()) / float(maxi(1, vcnt))))
+			specs.append({"kind": kind_r, "path": path_r, "init_seg": init_seg})
+
+	while _transit_nodes.size() < specs.size():
+		var sp: Dictionary = specs[_transit_nodes.size()]
+		var vnode := _create_transit_vehicle_node(str(sp.kind))
 		transit_root.add_child(vnode)
 		_transit_nodes.append(vnode)
-		_transit_states.append({"seg": 0, "t": 0.0, "kind": str(rt.kind), "yaw": 0.0, "lane": Vector3.ZERO})
-	while _transit_nodes.size() > routes.size():
+		_transit_states.append({
+			"seg": int(sp.init_seg),
+			"t": 0.0,
+			"kind": str(sp.kind),
+			"yaw": 0.0,
+			"lane": Vector3.ZERO,
+			"dwell": 0.0,
+		})
+	while _transit_nodes.size() > specs.size():
 		var rem: Node3D = _transit_nodes.pop_back()
 		if rem != null:
 			rem.queue_free()
 		_transit_states.pop_back()
 
-	for i in range(routes.size()):
-		var rt: Dictionary = routes[i]
-		var path: Array = rt.path
+	for i in range(specs.size()):
+		var sp_i: Dictionary = specs[i]
+		var path: Array = sp_i.path
 		if path.size() < 2:
 			(_transit_nodes[i] as Node3D).visible = false
 			continue
 		var st: Dictionary = _transit_states[i]
-		var kind_s: String = str(rt.kind)
+		var kind_s: String = str(sp_i.kind)
 		if str(st.get("kind", "")) != kind_s:
 			# Route kind changed at index (e.g. bus route removed while tram remained)
 			(_transit_nodes[i] as Node3D).queue_free()
@@ -3687,14 +3786,23 @@ func sync_transit_vehicles(city: Dictionary, dt: float, paused: bool) -> void:
 			_transit_nodes[i] = rebuilt
 			st["kind"] = kind_s
 			st["lane"] = Vector3.ZERO
+			st["dwell"] = 0.0
 		var seg: int = posmod(int(st.seg), path.size())
 		if not paused:
-			var speed: float = 0.95 if kind_s == "bus" else 1.25
-			st.t = float(st.t) + dt * speed
-			if float(st.t) >= 1.0:
-				st.t = 0.0
-				seg = (seg + 1) % path.size()
-				st.seg = seg
+			var dwell_left: float = float(st.get("dwell", 0.0))
+			if dwell_left > 0.0:
+				st["dwell"] = maxf(0.0, dwell_left - dt)
+			else:
+				var speed: float = 0.95 if kind_s == "bus" else 1.25
+				st.t = float(st.t) + dt * speed
+				if float(st.t) >= 1.0:
+					st.t = 0.0
+					seg = (seg + 1) % path.size()
+					st.seg = seg
+					var arr_pt: Vector2i = path[seg]
+					var arr_tile: Variant = CityState.get_tile(city, arr_pt.x, arr_pt.y)
+					if arr_tile != null and str(arr_tile.get("transit_stop", "")) == kind_s:
+						st["dwell"] = 0.85
 		var a: Vector2i = path[seg]
 		var b: Vector2i = path[(seg + 1) % path.size()]
 		var p0 := Vector3((float(a.x) + 0.5) * TILE_SIZE, 0.06, (float(a.y) + 0.5) * TILE_SIZE)
@@ -3716,9 +3824,14 @@ func sync_transit_vehicles(city: Dictionary, dt: float, paused: bool) -> void:
 			st["yaw"] = cur_yaw
 			vn.rotation.y = cur_yaw
 			var lane_off: float = get_transit_lane_offset(kind_s)
-			var right_lane := Vector3(-dir.z, 0.0, dir.x).normalized() * lane_off
-			st["lane"] = right_lane
-			pos += right_lane
+			var target_lane := Vector3(-dir.z, 0.0, dir.x).normalized() * lane_off
+			var cur_lane: Vector3 = st.get("lane", target_lane) as Vector3
+			if cur_lane.length_squared() < 0.0001 or paused or kind_s == "tram":
+				cur_lane = target_lane
+			else:
+				cur_lane = cur_lane.lerp(target_lane, clampf(dt * 7.0, 0.0, 1.0))
+			st["lane"] = cur_lane
+			pos += cur_lane
 		else:
 			pos += st.get("lane", Vector3.ZERO) as Vector3
 		vn.position = pos

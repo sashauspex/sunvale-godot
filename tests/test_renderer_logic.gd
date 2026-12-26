@@ -176,6 +176,18 @@ func _init() -> void:
 	_assert(CityRenderer3D.get_sidewalk_offset(street_st) >= 0.58, "street pedestrians walk on curb")
 	_assert(CityRenderer3D.get_sidewalk_offset(hwy_st) >= 0.85, "highway pedestrians walk on outer shoulder")
 
+	# 9. Task 2: west-entry car teleport guard, dusk headlight beam alpha, transit vehicle count
+	var stranded_car := {"x": 0, "y": 9, "tx": 0, "ty": 9, "progress": -6.0, "exiting": false}
+	var seg_fix := CityRenderer3D.resolve_car_segment(stranded_car, 2.0)
+	_assert((seg_fix.dir as Vector3).x > 1.5, "stranded entering car keeps eastbound direction vector")
+	var pos_fix: Vector3 = (seg_fix.p0 as Vector3).lerp(seg_fix.p1 as Vector3, -6.0)
+	_assert(pos_fix.x < -10.0, "stranded entering car approaches smoothly from west highway")
+	_assert(is_equal_approx(CityRenderer3D.get_headlight_beam_alpha(0.0), 0.0), "headlight beams off in bright daylight")
+	_assert(CityRenderer3D.get_headlight_beam_alpha(0.85) > 0.18, "headlight beams glow at dusk")
+	_assert(CityRenderer3D.get_transit_vehicle_count(1) == 0, "short path (<2) spawns 0 vehicles")
+	_assert(CityRenderer3D.get_transit_vehicle_count(4) == 1, "medium path spawns 1 vehicle")
+	_assert(CityRenderer3D.get_transit_vehicle_count(8) == 2, "long path (>=8) spawns 2 spaced vehicles")
+
 	rend.free()
 
 	if _failed:
