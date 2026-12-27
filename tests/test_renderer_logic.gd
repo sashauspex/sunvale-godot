@@ -198,6 +198,32 @@ func _init() -> void:
 	_assert(bool(prev_res[0].ok) and bool(prev_res[1].ok), "first two roads ($30 <= $40) preview green")
 	_assert(not bool(prev_res[2].ok), "third road ($45 > $40) previews red")
 
+	# 11. Run 7 Task 1: plinth below riverbed, bitmap gateway sign texture, residential lot clearance
+	var pb := CityRenderer3D.get_diorama_plinth_bounds()
+	_assert(float(pb.top_y) <= -0.50, "diorama plinth top clears riverbed bottom (-0.49)")
+	_assert(float(pb.bottom_y) <= -2.02, "diorama plinth bottom seats into valley floor (-2.02)")
+	var sign_tex := CityRenderer3D.build_gateway_sign_texture()
+	_assert(sign_tex != null and sign_tex.get_width() >= 256 and sign_tex.get_height() >= 48, "bitmap gateway sign texture generated")
+	for lvl in [1, 2]:
+		var hs_list := CityRenderer3D.get_residential_layout(lvl, 0)
+		var rects: Array = []
+		for h_it in hs_list:
+			var hp: Vector3 = h_it.pos
+			var fp: Vector2 = h_it.fp
+			var rot_h: float = float(h_it.rot)
+			var is_rot90: bool = absf(absf(rot_h) - PI * 0.5) < 0.05
+			var rw_x: float = (fp.y + 0.16) * 0.5 if is_rot90 else (fp.x + 0.16) * 0.5
+			var rw_z: float = (fp.x + 0.16) * 0.5 if is_rot90 else (fp.y + 0.16) * 0.5
+			var min_x: float = hp.x - rw_x
+			var max_x: float = hp.x + rw_x
+			var min_z: float = hp.z - rw_z
+			var max_z: float = hp.z + rw_z
+			_assert(min_x >= -0.85 and max_x <= 0.85 and min_z >= -0.85 and max_z <= 0.85, "lv%d house roof stays inside fence" % lvl)
+			rects.append(Rect2(min_x, min_z, max_x - min_x, max_z - min_z))
+		for ai in range(rects.size()):
+			for bi in range(ai + 1, rects.size()):
+				_assert(not (rects[ai] as Rect2).intersects(rects[bi] as Rect2), "lv%d houses %d and %d roofs do not overlap" % [lvl, ai, bi])
+
 	rend.free()
 
 	if _failed:
