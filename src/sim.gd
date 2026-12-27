@@ -149,6 +149,9 @@ static func apply_tool(city: Dictionary, x: int, y: int, tool: String, recompute
 static func compute_drag_cost(city: Dictionary, coords: Array, tool: String) -> Dictionary:
 	var valid_count: int = 0
 	var total_cost: int = 0
+	var affordable_count: int = 0
+	var affordable_cost: int = 0
+	var avail_funds: int = int(city.funds)
 	var last_reason: String = ""
 	for pt in coords:
 		if not (pt is Vector2i):
@@ -158,25 +161,26 @@ static func compute_drag_cost(city: Dictionary, coords: Array, tool: String) -> 
 		if tile_var == null:
 			continue
 		var tile: Dictionary = tile_var
+		var step_cost: int = -1
 		if tool == "avenue" or tool == "highway":
 			var req_t: int = 1 if tool == "avenue" else 2
 			if tile.type == Constants.TILE_TYPE.EMPTY or (CityState.is_road_like(tile) and Transit.get_road_tier(tile) < req_t):
-				valid_count += 1
-				total_cost += Transit.get_road_build_cost(tile, req_t)
+				step_cost = Transit.get_road_build_cost(tile, req_t)
 		elif tool == "bus_stop" or tool == "tram_stop":
 			var sk: String = "bus" if tool == "bus_stop" else "tram"
+			var cur_stop: String = str(tile.get("transit_stop", ""))
 			if not Transit.is_stop_unlocked(city, sk):
 				last_reason = "Откроется на статусе %s" % str((Transit.STOP_META[sk] as Dictionary).unlock_title)
-			elif CityState.is_road_like(tile) and bool(tile.connected) and str(tile.get("transit_stop", "")) != sk:
-				valid_count += 1
-				total_cost += int((Transit.STOP_META[sk] as Dictionary).cost)
+			elif not cur_stop.is_empty() and cur_stop != sk:
+				last_reason = "Сначала снесите текущую остановку"
+			elif CityState.is_road_like(tile) and bool(tile.connected) and cur_stop.is_empty():
+				step_cost = int((Transit.STOP_META[sk] as Dictionary).cost)
 		elif tool == Constants.TOOLS.BULLDOZE:
 			var has_stop := not str(tile.get("transit_stop", "")).is_empty()
 			if bool(tile.get("outside_connection", false)) and not has_stop:
 				last_reason = "Внешнее соединение снести нельзя"
 			elif tile.type != Constants.TILE_TYPE.EMPTY or tile.terrain == Constants.TERRAIN.FOREST:
-				valid_count += 1
-				total_cost += int(Constants.TOOL_META[Constants.TOOLS.BULLDOZE].cost)
+				step_cost = int(Constants.TOOL_META[Constants.TOOLS.BULLDOZE].cost)
 		elif tool != Constants.TOOLS.INSPECT:
 			var c_val: int = CityState.get_tool_cost(tile, tool)
 			var ok_geom := false
@@ -185,12 +189,19 @@ static func compute_drag_cost(city: Dictionary, coords: Array, tool: String) -> 
 			else:
 				ok_geom = (tile.terrain != Constants.TERRAIN.WATER and tile.type == Constants.TILE_TYPE.EMPTY)
 			if ok_geom:
-				valid_count += 1
-				total_cost += c_val
+				step_cost = c_val
+		if step_cost >= 0:
+			valid_count += 1
+			total_cost += step_cost
+			if avail_funds >= affordable_cost + step_cost:
+				affordable_count += 1
+				affordable_cost += step_cost
 	return {
 		"valid_count": valid_count,
 		"cost": total_cost,
-		"affordable": int(city.funds) >= total_cost,
+		"affordable": avail_funds >= total_cost,
+		"affordable_count": affordable_count,
+		"affordable_cost": affordable_cost,
 		"reason": last_reason,
 	}
 
@@ -735,9 +746,9 @@ static func recompute_simulation_fields(city: Dictionary) -> void:
 	var park_meta: Dictionary = Constants.TOOL_META[Constants.TOOLS.PARK]
 	var road_upkeep: int = tiered_road_upkeep
 	var park_upkeep: int = park_count * int(park_meta.upkeep)
-	var service_upkeep: int = power_plants.size() * int(power_meta.upkeep) + clinics.size() * int(clinic_meta.upkeep) + transit_upk
+	var service_upkeep: int = power_plants.size() * int(power_meta.upkeep) + clinics.size() * int(clinic_meta.upkeep)
 	var debt_interest: int = int(ceil(absf(float(int(city.funds))) * 0.02)) if int(city.funds) < 0 else 0
-	var total_upkeep: int = road_upkeep + park_upkeep + service_upkeep + debt_interest
+	var total_upkeep: int = road_upkeep + park_upkeep + service_upkeep + transit_upk + debt_interest
 	var net_income: int = total_revenue - total_upkeep
 
 	city.demand = {
