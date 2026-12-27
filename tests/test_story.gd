@@ -49,6 +49,10 @@ func _init() -> void:
 	var restored := Sim.deserialize_city(Sim.serialize_city(city))
 	_assert(restored.get("story", null) != null, "story survives save/load")
 	_assert(int((restored.story as Dictionary).get("families_arrived", 0)) == 1, "families count preserved")
+	_assert(not bool((restored.story as Dictionary).get("intro_seen", true)), "intro_seen=false preserved before dismissal")
+	(restored.story as Dictionary)["intro_seen"] = true
+	var restored2 := Sim.deserialize_city(Sim.serialize_city(restored))
+	_assert(bool((restored2.story as Dictionary).get("intro_seen", false)), "intro_seen=true preserved after dismissal")
 
 	for _i in range(6):
 		Sim.step_simulation(restored, func() -> float: return 0.5)

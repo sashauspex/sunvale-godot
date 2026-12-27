@@ -161,6 +161,35 @@ func _init() -> void:
 	_assert(not bus_btn.text.contains("360"), "unlocked bus button removes lock threshold")
 	_assert(hud._bud_labels.has("tr_upk") and hud._bud_labels.has("tr_net"), "budget displays transit upkeep and net lines")
 
+	# 9. Run 7 Tasks 4-5: modal ScrollContainers, emit_intro=false, partial drag toast, error color, road jam tag, landscape layout
+	_assert(hud._modal_cards.size() == 5, "all 5 modals registered with scroll metadata")
+	for mc in hud._modal_cards:
+		_assert((mc as Dictionary).get("scroll", null) is ScrollContainer, "modal wrapped in ScrollContainer")
+	var intro_emitted := [false]
+	hud.intro_dismissed.connect(func() -> void: intro_emitted[0] = true)
+	hud.show_story_intro()
+	_assert(hud.is_intro_open(), "is_intro_open true when intro visible")
+	hud.close_all_modals(false)
+	_assert(not intro_emitted[0], "close_all_modals(false) suppresses intro_dismissed")
+	var insp_closed := [false]
+	hud.inspector_close_requested.connect(func() -> void: insp_closed[0] = true)
+	hud._insp_close_btn.pressed.emit()
+	_assert(insp_closed[0], "inspector close button emits inspector_close_requested")
+	var p_city := Sim.create_city(2026, 24, 18, false)
+	p_city.funds = 25
+	for px in [2, 3, 4]:
+		CityState.get_tile(p_city, px, 5).terrain = Constants.TERRAIN.GRASS
+	hud.refresh(p_city, {"tool": "road", "overlay": "none", "paused": false, "sim_speed": 1, "hover_tile": null, "selected_tile": null, "preview_tiles": [Vector2i(2, 5), Vector2i(3, 5), Vector2i(4, 5)], "is_painting": true, "status_msg": ""})
+	_assert(hud._status_label.text.contains("Хватает на 1 из 3"), "partial affordability drag preview shown")
+	hud.refresh(p_city, {"tool": "inspect", "overlay": "none", "paused": false, "sim_speed": 1, "hover_tile": null, "selected_tile": null, "preview_tiles": [], "is_painting": false, "status_msg": "Ошибка", "status_is_error": true})
+	_assert(hud._status_label.get_theme_color("font_color") == HudUI.TEXT_NEG, "error toast uses TEXT_NEG color")
+	var jam_road: Dictionary = CityState.get_tile(city, 2, oc_y)
+	jam_road.traffic = 40
+	hud.refresh_inspector(city, {"tool": "inspect", "overlay": "none", "paused": false, "sim_speed": 1, "hover_tile": Vector2i(2, oc_y), "selected_tile": Vector2i(2, oc_y), "preview_tiles": [], "is_painting": false, "status_msg": ""})
+	_assert(hud._insp_body.text.contains("(ПРОБКА)"), "road inspector flags congestion >=85%")
+	var land_lay := HudUI.get_inspector_layout(true, true)
+	_assert(float(land_lay.offset_top) > float(HudUI.get_inspector_layout(true, false).offset_top), "landscape phone inspector sits tighter above compact dock")
+
 	hud.free()
 
 	if _failed:

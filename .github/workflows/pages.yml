@@ -26,7 +26,7 @@ jobs:
           set -euo pipefail
           for t in tests/test_*.gd; do
             echo "=== Running $t ==="
-            ./Godot_v4.8-stable_linux.x86_64 --headless --path . --script "res://$t"
+            timeout 60 ./Godot_v4.8-stable_linux.x86_64 --headless --path . --script "res://$t"
           done
   build:
     needs: test
