@@ -224,6 +224,16 @@ func _init() -> void:
 			for bi in range(ai + 1, rects.size()):
 				_assert(not (rects[ai] as Rect2).intersects(rects[bi] as Rect2), "lv%d houses %d and %d roofs do not overlap" % [lvl, ai, bi])
 
+	# 12. Run 7 Task 2: tram-neighbor sig invalidation & bridge/water surface heights
+	var sig_tram_a := rend._compute_tile_sig(city, 5, 8)
+	rend._tram_rail_tiles["5,7"] = true
+	var sig_tram_b := rend._compute_tile_sig(city, 5, 8)
+	_assert(sig_tram_a != sig_tram_b, "sig changes when neighbor tram rail toggles")
+	rend._tram_rail_tiles.erase("5,7")
+	_assert(is_equal_approx(CityRenderer3D.get_tile_surface_y({"type": Constants.TILE_TYPE.BRIDGE, "terrain": Constants.TERRAIN.WATER}), 0.22), "bridge surface height = 0.22")
+	_assert(is_equal_approx(CityRenderer3D.get_tile_surface_y({"type": Constants.TILE_TYPE.EMPTY, "terrain": Constants.TERRAIN.WATER}), -0.11), "water surface height = -0.11")
+	_assert(is_equal_approx(CityRenderer3D.get_tile_surface_y({"type": Constants.TILE_TYPE.EMPTY, "terrain": Constants.TERRAIN.GRASS}), 0.04), "grass surface height = 0.04")
+
 	rend.free()
 
 	if _failed:
