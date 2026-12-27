@@ -1473,10 +1473,10 @@ static func build_gateway_sign_texture(bg_col: Color = Color("#2f5646"), fg_col:
 		"Ш": ["10101", "10101", "10101", "10101", "10101", "10101", "11111"],
 	}
 	var label_str := "← ВНЕШНИЙ МИР"
-	var scale := 3
+	var px_scale := 3
 	var w := 288
 	var h := 54
-	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var img := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
 	img.fill(bg_col)
 	# Crisp cream highway sign border
 	for bx in range(w):
@@ -1486,10 +1486,10 @@ static func build_gateway_sign_texture(bg_col: Color = Color("#2f5646"), fg_col:
 		for bt in [2, 3, w - 4, w - 3]:
 			img.set_pixel(bt, by, fg_col)
 	var chars_count := label_str.length()
-	var step_x := 6 * scale
-	var total_w := chars_count * step_x - scale
+	var step_x := 6 * px_scale
+	var total_w := chars_count * step_x - px_scale
 	var start_x := int((w - total_w) * 0.5)
-	var start_y := int((h - 7 * scale) * 0.5)
+	var start_y := int((h - 7 * px_scale) * 0.5)
 	for ci in range(chars_count):
 		var ch := label_str.substr(ci, 1)
 		if not glyphs.has(ch):
@@ -1499,10 +1499,10 @@ static func build_gateway_sign_texture(bg_col: Color = Color("#2f5646"), fg_col:
 			var row_s: String = rows[ry]
 			for rx in range(row_s.length()):
 				if row_s.substr(rx, 1) == "1":
-					for sy in range(scale):
-						for sx in range(scale):
-							var px: int = start_x + ci * step_x + rx * scale + sx
-							var py: int = start_y + ry * scale + sy
+					for sy in range(px_scale):
+						for sx in range(px_scale):
+							var px: int = start_x + ci * step_x + rx * px_scale + sx
+							var py: int = start_y + ry * px_scale + sy
 							if px >= 0 and px < w and py >= 0 and py < h:
 								img.set_pixel(px, py, fg_col)
 	return ImageTexture.create_from_image(img)
@@ -1544,7 +1544,7 @@ func _build_diorama_base(city: Dictionary) -> void:
 		for gx in range(int(city.width) + 1):
 			var is_land: bool = false
 			if gx < int(city.width):
-				is_land = (int((city.grid[edge_row][gx] as Dictionary).terrain) != Constants.TERRAIN.WATER)
+				is_land = (str((city.grid[edge_row][gx] as Dictionary).terrain) != Constants.TERRAIN.WATER)
 			if is_land and run_start < 0:
 				run_start = gx
 			elif not is_land and run_start >= 0:
@@ -1555,7 +1555,7 @@ func _build_diorama_base(city: Dictionary) -> void:
 	# Earth skirt under non-water perimeter grass edges (y in [-0.52, -0.20])
 	for gx in range(int(city.width)):
 		for gy in [0, int(city.height) - 1]:
-			if int((city.grid[gy][gx] as Dictionary).terrain) != Constants.TERRAIN.WATER:
+			if str((city.grid[gy][gx] as Dictionary).terrain) != Constants.TERRAIN.WATER:
 				var sz_edge: float = float(gy) * TILE_SIZE + (0.04 if gy == 0 else TILE_SIZE - 0.04)
 				_add_box(diorama_root, Vector3(TILE_SIZE, 0.32, 0.08), Vector3((float(gx) + 0.5) * TILE_SIZE, -0.36, sz_edge), earth_skirt_mat)
 
