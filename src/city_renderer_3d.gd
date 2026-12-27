@@ -1453,27 +1453,111 @@ func rebuild_city(city: Dictionary) -> void:
 	_initial_sync_done = true
 
 
+static func get_diorama_plinth_bounds() -> Dictionary:
+	# Riverbed sits at y in [-0.49, -0.35]; plinth top stays below -0.50 and bottom seats into valley_floor (-2.02)
+	return {"top_y": -0.52, "bottom_y": -2.10, "center_y": -1.31, "height": 1.58}
+
+
+static func build_gateway_sign_texture(bg_col: Color = Color("#2f5646"), fg_col: Color = Color("#f2ecdc")) -> ImageTexture:
+	# Built-in 5x7 pixel font for "← ВНЕШНИЙ МИР" — avoids TextServerAdvanced/Label3D null FontData errors on WebGL2
+	var glyphs := {
+		"←": ["00100", "01000", "11111", "01000", "00100", "00000", "00000"],
+		" ": ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],
+		"В": ["11110", "10001", "10001", "11110", "10001", "10001", "11110"],
+		"Е": ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
+		"И": ["10001", "10001", "10011", "10101", "11001", "10001", "10001"],
+		"Й": ["01110", "10001", "10011", "10101", "11001", "10001", "10001"],
+		"М": ["10001", "11011", "10101", "10101", "10001", "10001", "10001"],
+		"Н": ["10001", "10001", "10001", "11111", "10001", "10001", "10001"],
+		"Р": ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
+		"Ш": ["10101", "10101", "10101", "10101", "10101", "10101", "11111"],
+	}
+	var label_str := "← ВНЕШНИЙ МИР"
+	var px_scale := 3
+	var w := 288
+	var h := 54
+	var img := Image.create_empty(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(bg_col)
+	# Crisp cream highway sign border
+	for bx in range(w):
+		for bt in [2, 3, h - 4, h - 3]:
+			img.set_pixel(bx, bt, fg_col)
+	for by in range(2, h - 2):
+		for bt in [2, 3, w - 4, w - 3]:
+			img.set_pixel(bt, by, fg_col)
+	var chars_count := label_str.length()
+	var step_x := 6 * px_scale
+	var total_w := chars_count * step_x - px_scale
+	var start_x := int((w - total_w) * 0.5)
+	var start_y := int((h - 7 * px_scale) * 0.5)
+	for ci in range(chars_count):
+		var ch := label_str.substr(ci, 1)
+		if not glyphs.has(ch):
+			continue
+		var rows: Array = glyphs[ch]
+		for ry in range(rows.size()):
+			var row_s: String = rows[ry]
+			for rx in range(row_s.length()):
+				if row_s.substr(rx, 1) == "1":
+					for sy in range(px_scale):
+						for sx in range(px_scale):
+							var px: int = start_x + ci * step_x + rx * px_scale + sx
+							var py: int = start_y + ry * px_scale + sy
+							if px >= 0 and px < w and py >= 0 and py < h:
+								img.set_pixel(px, py, fg_col)
+	return ImageTexture.create_from_image(img)
+
+
+func _no_shadow(mi: MeshInstance3D) -> MeshInstance3D:
+	if mi != null:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
 func _build_diorama_base(city: Dictionary) -> void:
 	var world_w: float = float(city.width) * TILE_SIZE
 	var world_h: float = float(city.height) * TILE_SIZE
 
-	# Warm earth diorama plinth beneath the 24x18 map
+	# Warm earth diorama plinth seated below riverbed (y <= -0.52) and into valley_floor (-2.02)
+	var pb := get_diorama_plinth_bounds()
 	var plinth := MeshInstance3D.new()
 	var plinth_mesh := BoxMesh.new()
-	plinth_mesh.size = Vector3(world_w + 0.8, 1.8, world_h + 0.8)
+	plinth_mesh.size = Vector3(world_w + 0.8, float(pb.height), world_h + 0.8)
 	plinth.mesh = plinth_mesh
 	plinth.material_override = _get_mat("plinth_earth", Color("#6e5648"), 0.88)
-	plinth.position = Vector3(world_w * 0.5, -1.10, world_h * 0.5)
+	plinth.position = Vector3(world_w * 0.5, float(pb.center_y), world_h * 0.5)
 	diorama_root.add_child(plinth)
 
-	# Sandstone trim collar around top of plinth
-	var collar := MeshInstance3D.new()
-	var collar_mesh := BoxMesh.new()
-	collar_mesh.size = Vector3(world_w + 1.0, 0.16, world_h + 1.0)
-	collar.mesh = collar_mesh
-	collar.material_override = _get_mat("plinth_collar", Color("#c2b096"), 0.78)
-	collar.position = Vector3(world_w * 0.5, -0.26, world_h * 0.5)
-	diorama_root.add_child(collar)
+	# Perimeter sandstone collar strips outside the map bounds (leaving north/south river mouths open!)
+	var collar_mat := _get_mat("plinth_collar", Color("#c2b096"), 0.78)
+	var earth_skirt_mat := _get_mat("plinth_earth", Color("#6e5648"), 0.88)
+	var c_thick := 0.48
+	var c_h := 0.36
+	var c_y := -0.36
+	# West & East full-height frame bars
+	_add_box(diorama_root, Vector3(c_thick, c_h, world_h + c_thick * 2.0), Vector3(-c_thick * 0.5, c_y, world_h * 0.5), collar_mat)
+	_add_box(diorama_root, Vector3(c_thick, c_h, world_h + c_thick * 2.0), Vector3(world_w + c_thick * 0.5, c_y, world_h * 0.5), collar_mat)
+	# North & South segmented collar bars (open at river mouths so water visually flows off the diorama)
+	for edge_row in [0, int(city.height) - 1]:
+		var cz: float = -c_thick * 0.5 if edge_row == 0 else (world_h + c_thick * 0.5)
+		var run_start: int = -1
+		for gx in range(int(city.width) + 1):
+			var is_land: bool = false
+			if gx < int(city.width):
+				is_land = (str((city.grid[edge_row][gx] as Dictionary).terrain) != Constants.TERRAIN.WATER)
+			if is_land and run_start < 0:
+				run_start = gx
+			elif not is_land and run_start >= 0:
+				var span_w: float = float(gx - run_start) * TILE_SIZE
+				var mid_x: float = (float(run_start) + float(gx)) * 0.5 * TILE_SIZE
+				_add_box(diorama_root, Vector3(span_w, c_h, c_thick), Vector3(mid_x, c_y, cz), collar_mat)
+				run_start = -1
+	# Earth skirt under non-water perimeter grass edges (y in [-0.52, -0.20])
+	for gx in range(int(city.width)):
+		for gy in [0, int(city.height) - 1]:
+			if str((city.grid[gy][gx] as Dictionary).terrain) != Constants.TERRAIN.WATER:
+				var sz_edge: float = float(gy) * TILE_SIZE + (0.04 if gy == 0 else TILE_SIZE - 0.04)
+				_add_box(diorama_root, Vector3(TILE_SIZE, 0.32, 0.08), Vector3((float(gx) + 0.5) * TILE_SIZE, -0.36, sz_edge), earth_skirt_mat)
 
 	# Distant valley floor & soft rolling hills around the diorama
 	var sea_plane := MeshInstance3D.new()
@@ -1504,8 +1588,7 @@ func _build_diorama_base(city: Dictionary) -> void:
 		var hsx: float = 16.0 + float((hi * 13) % 10)
 		var hsy: float = 3.2 + float((hi * 7) % 5) * 0.9
 		var hsz: float = 14.0 + float((hi * 19) % 11)
-		var h_mi := _add_sphere(diorama_root, 1.0, Vector3(hx, -2.2 + hsy * 0.35, hz), hill_mat, Vector3(hsx, hsy, hsz))
-		h_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_no_shadow(_add_sphere(diorama_root, 1.0, Vector3(hx, -2.2 + hsy * 0.35, hz), hill_mat, Vector3(hsx, hsy, hsz)))
 
 	for mi in range(22):
 		var mang: float = float(mi) * TAU / 22.0 + 0.14
@@ -1515,43 +1598,54 @@ func _build_diorama_base(city: Dictionary) -> void:
 		var msx: float = 28.0 + float((mi * 11) % 14)
 		var msy: float = 11.0 + float((mi * 7) % 11) * 1.4
 		var mat_m: StandardMaterial3D = mtn_far_mat if (mi % 2 == 0) else mtn_mat
-		var m_mi := _add_cyl(diorama_root, 2.2, msx, msy, Vector3(mx, -2.0 + msy * 0.45, mz), mat_m, 7)
-		m_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_no_shadow(_add_cyl(diorama_root, 2.2, msx, msy, Vector3(mx, -2.0 + msy * 0.45, mz), mat_m, 7))
 
-	# Regional road continues beyond the west edge through the valley to distant hills
+	# Regional road continues beyond the west edge on a grounded earthen embankment to distant hills
 	var oc: Variant = city.get("outside_connection", null)
 	if oc != null:
 		var road_z: float = (float(oc.y) + 0.5) * TILE_SIZE
+		var oc_tile: Variant = CityState.get_tile(city, int(oc.x), int(oc.y))
+		var hw_tier: int = int((oc_tile as Dictionary).get("road_tier", 1)) if oc_tile is Dictionary else 1
+		var hw_road_w: float = 1.06 if hw_tier == 0 else (1.38 if hw_tier == 1 else 1.66)
+		var hw_curb_w: float = hw_road_w + 0.20
+		var rail_z_off: float = hw_curb_w * 0.5 + 0.08
 		var asphalt := _get_textured_mat("outside_asphalt", Color("#42464d"), "asphalt", 0.86, 0.0, 4.0, 0.42)
 		var curb_sh := _get_textured_mat("outside_curb_pbr", Color("#c2baa8"), "stone", 0.84, 0.0, 3.0, 0.35)
 		var stripe := _get_mat("outside_stripe", Color("#e8d9ae"), 0.6)
 		var rail_mat := _get_mat("outside_guardrail", Color("#b8b3a6"), 0.55, 0.25)
-		# Match city avenue-grade cross-section (1.38 asphalt, 1.58 shoulders, top y=0.06) and overlap seam slightly into x=0
-		_add_box(diorama_root, Vector3(48.12, 0.04, 1.58), Vector3(-24.0, 0.02, road_z), curb_sh)
-		_add_box(diorama_root, Vector3(48.12, 0.10, 1.38), Vector3(-24.0, 0.01, road_z), asphalt)
+		var berm_mat := _get_textured_mat("highway_berm", Color("#56684f"), "grass", 0.94, 0.0, 8.0, 0.28)
+		# Sloped earthen embankment & side tree shoulders seating the highway down into valley_floor (-2.02)
+		_no_shadow(_add_box(diorama_root, Vector3(48.8, 0.60, 8.2), Vector3(-24.4, -0.32, road_z), berm_mat))
+		_no_shadow(_add_box(diorama_root, Vector3(50.2, 0.82, 11.4), Vector3(-25.1, -1.03, road_z), earth_skirt_mat))
+		_no_shadow(_add_box(diorama_root, Vector3(52.0, 0.72, 14.8), Vector3(-26.0, -1.78, road_z), earth_skirt_mat))
+		# Soft distant ridge masking the far end of the western highway corridor (x = -54)
+		_no_shadow(_add_sphere(diorama_root, 1.0, Vector3(-56.0, 1.4, road_z), hill_mat, Vector3(11.0, 5.2, 15.0)))
+		# Trim cleanly to x=0.0 (no coplanar overlap into tile (0, cy)) and match (0, cy) road tier width
+		_add_box(diorama_root, Vector3(48.0, 0.04, hw_curb_w), Vector3(-24.0, 0.02, road_z), curb_sh)
+		_add_box(diorama_root, Vector3(48.0, 0.06, hw_road_w), Vector3(-24.0, 0.03, road_z), asphalt)
 		for i in range(21):
-			_add_box(diorama_root, Vector3(1.1, 0.02, 0.10), Vector3(-1.2 - float(i) * 2.2, 0.066, road_z), stripe)
-		# Guardrails with vertical posts framing regional highway neatly inside 2.0m corridor
-		_add_box(diorama_root, Vector3(46.0, 0.12, 0.08), Vector3(-23.0, 0.18, road_z - 0.86), rail_mat)
-		_add_box(diorama_root, Vector3(46.0, 0.12, 0.08), Vector3(-23.0, 0.18, road_z + 0.86), rail_mat)
+			_no_shadow(_add_box(diorama_root, Vector3(1.1, 0.012, 0.10), Vector3(-1.2 - float(i) * 2.2, 0.066, road_z), stripe))
+		# Guardrails with vertical posts framing regional highway neatly along the curb shoulder
+		_add_box(diorama_root, Vector3(46.0, 0.12, 0.08), Vector3(-23.0, 0.18, road_z - rail_z_off), rail_mat)
+		_add_box(diorama_root, Vector3(46.0, 0.12, 0.08), Vector3(-23.0, 0.18, road_z + rail_z_off), rail_mat)
 		for gpi in range(12):
 			var gpx: float = -2.0 - float(gpi) * 4.0
-			_add_box(diorama_root, Vector3(0.08, 0.24, 0.08), Vector3(gpx, 0.10, road_z - 0.86), rail_mat)
-			_add_box(diorama_root, Vector3(0.08, 0.24, 0.08), Vector3(gpx, 0.10, road_z + 0.86), rail_mat)
-		# Low stone mileposts framing the western corridor
+			_add_box(diorama_root, Vector3(0.08, 0.24, 0.08), Vector3(gpx, 0.10, road_z - rail_z_off), rail_mat)
+			_add_box(diorama_root, Vector3(0.08, 0.24, 0.08), Vector3(gpx, 0.10, road_z + rail_z_off), rail_mat)
+		# Low stone mileposts seated on the embankment shoulder
 		var mile_mat := _get_textured_mat("milepost_stone", Color("#aba395"), "stone", 0.88, 0.0, 1.0, 0.35)
 		for mx in [-3.2, -16.0, -30.0]:
-			_add_box(diorama_root, Vector3(0.18, 0.44, 0.18), Vector3(mx, 0.20, road_z + 1.38), mile_mat)
-		# Distant roadside pines along the highway
+			_add_box(diorama_root, Vector3(0.18, 0.44, 0.18), Vector3(mx, 0.20, road_z + rail_z_off + 0.46), mile_mat)
+		# Distant roadside pines grounded on the highway embankment (y = -0.02)
 		for pi in range(6):
 			var px: float = -6.0 - float(pi) * 6.8
-			_build_pine_tree(diorama_root, Vector3(px, -0.1, road_z - 2.4 - float(pi % 2) * 0.9), 1.32, pi)
-			_build_pine_tree(diorama_root, Vector3(px - 2.8, -0.1, road_z + 2.4 + float((pi + 1) % 2) * 0.8), 1.24, pi + 2)
-		# Twin-post stone-timber gateway portal spanning the highway cleanly without intruding on (0, cy-1)
+			_build_pine_tree(diorama_root, Vector3(px, -0.02, road_z - 2.4 - float(pi % 2) * 0.8), 1.32, pi)
+			_build_pine_tree(diorama_root, Vector3(px - 2.8, -0.02, road_z + 2.4 + float((pi + 1) % 2) * 0.7), 1.24, pi + 2)
+		# Twin-post stone-timber gateway portal with crisp bitmap signboard on both faces (no Label3D WebGL warning)
 		var gw := get_gateway_gantry_layout()
 		var post_mat := _get_mat("sign_post", Color("#6e6259"), 0.72)
 		var base_mat := _get_textured_mat("gateway_base_stone", Color("#9a8f80"), "stone", 0.86, 0.0, 1.2, 0.38)
-		var board_mat := _get_mat("sign_board", Color("#2e5e4e"), 0.55)
+		var board_mat := _get_mat("sign_board", Color("#2f5646"), 0.55)
 		var cap_mat := _get_mat("sign_cap", Color("#c2a878"), 0.6)
 		var gx: float = float(gw.x)
 		var gz_off: float = float(gw.post_offset_z)
@@ -1565,23 +1659,27 @@ func _build_diorama_base(city: Dictionary) -> void:
 		_add_box(diorama_root, Vector3(0.11, 0.08, gz_off * 2.0 + 0.18), Vector3(gx, by + bh * 0.5 + 0.06, road_z), cap_mat)
 		_add_box(diorama_root, Vector3(0.08, bh, bw), Vector3(gx, by, road_z), board_mat)
 		_add_box(diorama_root, Vector3(0.10, 0.05, bw + 0.10), Vector3(gx, by - bh * 0.5 - 0.02, road_z), cap_mat)
-		var label := Label3D.new()
-		label.text = "\u2190 Внешний мир"
-		if ThemeDB.fallback_font != null:
-			label.font = ThemeDB.fallback_font
-		label.font_size = 96
-		label.pixel_size = 0.0038
-		label.modulate = Color("#f5f1e6")
-		label.outline_size = 10
-		label.outline_modulate = Color(0.08, 0.12, 0.10, 0.72)
-		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		label.no_depth_test = true
-		label.position = Vector3(gx, by + bh * 0.5 + 0.42, road_z)
-		diorama_root.add_child(label)
+		var sign_mat := StandardMaterial3D.new()
+		sign_mat.albedo_texture = build_gateway_sign_texture()
+		sign_mat.roughness = 0.48
+		sign_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+		for face_dir in [-1.0, 1.0]:
+			var face_mi := MeshInstance3D.new()
+			var face_pm := QuadMesh.new()
+			face_pm.size = Vector2(bw - 0.04, bh - 0.04)
+			face_mi.mesh = face_pm
+			face_mi.material_override = sign_mat
+			face_mi.position = Vector3(gx + face_dir * 0.044, by, road_z)
+			face_mi.rotation.y = (PI * 0.5) if face_dir > 0.0 else (-PI * 0.5)
+			face_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			diorama_root.add_child(face_mi)
+		# Gateway streetlamp seated cleanly on a stone plinth on the berm shoulder
 		var gw_pole_mat := _get_mat("lamp_pole", Color("#3a3d42"), 0.55, 0.45)
-		_add_cyl(diorama_root, 0.025, 0.035, 1.10, Vector3(-0.35, 0.55, road_z + 1.18), gw_pole_mat, 6)
-		_add_sphere(diorama_root, 0.075, Vector3(-0.35, 1.12, road_z + 1.18), _lamp_bulb_mat)
-		_add_lamp_pool(diorama_root, Vector3(-0.35, 0.07, road_z + 1.18), 1.45)
+		var gl_z: float = road_z + rail_z_off + 0.12
+		_add_box(diorama_root, Vector3(0.18, 0.12, 0.18), Vector3(-0.45, 0.04, gl_z), base_mat)
+		_add_cyl(diorama_root, 0.025, 0.035, 1.08, Vector3(-0.45, 0.62, gl_z), gw_pole_mat, 6)
+		_no_shadow(_add_sphere(diorama_root, 0.072, Vector3(-0.45, 1.18, gl_z), _lamp_bulb_mat))
+		_add_lamp_pool(diorama_root, Vector3(-0.45, 0.074, gl_z), 1.45)
 
 	# Story start landmarks (Issue #5): caravan camp tent by west road + wooden river pier & settler boat
 	if city.get("story", null) != null:
@@ -1661,7 +1759,7 @@ func _build_diorama_base(city: Dictionary) -> void:
 				# Mooring lantern post on the end of the pier
 				var p_pole_mat := _get_mat("lamp_pole", Color("#3a3d42"), 0.55, 0.45)
 				_add_cyl(pier_grp, 0.022, 0.028, 0.58, Vector3(bx - 0.20, 0.37, bz + 0.25), p_pole_mat, 6)
-				_add_sphere(pier_grp, 0.055, Vector3(bx - 0.20, 0.68, bz + 0.25), _lamp_bulb_mat)
+				_no_shadow(_add_sphere(pier_grp, 0.055, Vector3(bx - 0.20, 0.68, bz + 0.25), _lamp_bulb_mat))
 				_add_lamp_pool(pier_grp, Vector3(bx - 0.20, 0.105, bz + 0.25), 0.95)
 				# Settler boat bobbing next to the pier
 				var boat := Node3D.new()
@@ -1670,7 +1768,7 @@ func _build_diorama_base(city: Dictionary) -> void:
 				_add_box(boat, Vector3(0.46, 0.14, 1.02), Vector3(0.0, 0.0, 0.0), hull_mat)
 				_add_cyl(boat, 0.02, 0.025, 0.72, Vector3(0.0, 0.38, 0.0), wood_mat, 6)
 				_add_box(boat, Vector3(0.03, 0.44, 0.38), Vector3(0.06, 0.46, -0.06), sail_mat, deg_to_rad(15.0))
-				_add_sphere(boat, 0.042, Vector3(0.0, 0.14, 0.44), _lamp_bulb_mat)
+				_no_shadow(_add_sphere(boat, 0.042, Vector3(0.0, 0.14, 0.44), _lamp_bulb_mat))
 				_story_boat = boat
 				_boat_base_y = boat.position.y
 				break
@@ -2098,7 +2196,7 @@ func _build_tile_node(city: Dictionary, x: int, y: int) -> Node3D:
 	var beacon := get_alert_beacon_spec(tile)
 	if not beacon.is_empty():
 		var alert_mat := _get_mat(str(beacon.key), beacon.color as Color, 0.3)
-		var alert := _add_box(root, Vector3(0.16, 0.16, 0.16), Vector3(0.0, float(beacon.y), 0.0), alert_mat, deg_to_rad(45.0))
+		var alert := _no_shadow(_add_box(root, Vector3(0.16, 0.16, 0.16), Vector3(0.0, float(beacon.y), 0.0), alert_mat, deg_to_rad(45.0)))
 		alert.rotation.x = deg_to_rad(35.0)
 		alert.set_meta("anim_kind", "alert")
 		alert.set_meta("alert_phase", float(x * 3 + y * 5) * 0.4)
@@ -2129,7 +2227,7 @@ func _build_grass_tile(city: Dictionary, root: Node3D, tile: Dictionary, x: int,
 		var d: Vector2i = CityState.DIRS[i]
 		var nb: Variant = CityState.get_tile(city, x + d.x, y + d.y)
 		if nb != null and nb.terrain == Constants.TERRAIN.WATER:
-			_add_box(root, edge_sizes[i], edge_offsets[i], sand_mat)
+			_no_shadow(_add_box(root, edge_sizes[i], edge_offsets[i], sand_mat))
 
 	# Subtle wildflowers & grass tufts on empty grass tiles
 	if tile.type == Constants.TILE_TYPE.EMPTY and tile.terrain == Constants.TERRAIN.GRASS:
@@ -2142,7 +2240,7 @@ func _build_grass_tile(city: Dictionary, root: Node3D, tile: Dictionary, x: int,
 				var fz: float = (float((hi >> 8) % 100) / 100.0 - 0.5) * 1.4
 				var fcol: Color = FLOWER_COLORS[hi % FLOWER_COLORS.size()]
 				var fmat := _get_mat("flower_%d" % (hi % FLOWER_COLORS.size()), fcol, 0.7)
-				_add_sphere(root, 0.055, Vector3(fx, 0.04, fz), fmat, Vector3(1.0, 0.75, 1.0))
+				_no_shadow(_add_sphere(root, 0.055, Vector3(fx, 0.04, fz), fmat, Vector3(1.0, 0.75, 1.0)))
 
 
 func _build_water_tile(city: Dictionary, root: Node3D, x: int, y: int) -> void:
@@ -2150,13 +2248,14 @@ func _build_water_tile(city: Dictionary, root: Node3D, x: int, y: int) -> void:
 	var bed_mat := _get_mat("riverbed", Color("#264f54"), 0.92)
 	_add_box(root, Vector3(TILE_SIZE, 0.14, TILE_SIZE), Vector3(0.0, -0.42, 0.0), bed_mat)
 
-	# Animated water surface with Fresnel sunset reflection
+	# Animated water surface with Fresnel sunset reflection (must not cast dark shadow onto riverbed)
 	var water := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(TILE_SIZE, TILE_SIZE)
 	water.mesh = plane
 	water.material_override = _water_mat
 	water.position = Vector3(0.0, -0.14, 0.0)
+	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(water)
 
 	# Wet sand shelves & subtle shoreline foam along land borders
@@ -2192,7 +2291,7 @@ func _build_water_tile(city: Dictionary, root: Node3D, x: int, y: int) -> void:
 		var nb: Variant = CityState.get_tile(city, x + d.x, y + d.y)
 		if nb != null and nb.terrain != Constants.TERRAIN.WATER:
 			_add_box(root, bank_sizes[i], bank_offsets[i], wet_sand_mat)
-			_add_box(root, foam_sizes[i], foam_offsets[i], foam_mat)
+			_no_shadow(_add_box(root, foam_sizes[i], foam_offsets[i], foam_mat))
 			# Rounded riverbank boulders on select edges (sprite sheet reference)
 			var h_rock: int = tile_hash(x, y, 70 + i)
 			if h_rock % 3 == 0:
@@ -2469,7 +2568,7 @@ func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: 
 		var lz: float = -off_l if (x % 2 == 0) else off_l
 		var lx: float = off_l if (y % 2 == 0) else -off_l
 		_add_cyl(root, 0.022, 0.03, 0.68, Vector3(lx, base_y + 0.34, lz), pole_mat, 6)
-		_add_sphere(root, 0.055, Vector3(lx, base_y + 0.70, lz), _lamp_bulb_mat)
+		_no_shadow(_add_sphere(root, 0.055, Vector3(lx, base_y + 0.70, lz), _lamp_bulb_mat))
 		_add_lamp_pool(root, Vector3(lx, base_y + 0.078, lz), 1.15)
 
 	# Bridge wooden post-and-rail balustrades
@@ -2502,7 +2601,7 @@ func _build_road_or_bridge(city: Dictionary, root: Node3D, tile: Dictionary, x: 
 			var b_off: float = road_w * 0.5 + 0.10
 			var bl_pos := Vector3(0.0, base_y + 0.30, -b_off) if not n else (Vector3(0.0, base_y + 0.30, b_off) if not s else Vector3(-b_off, base_y + 0.30, 0.0))
 			_add_cyl(root, 0.020, 0.026, 0.48, bl_pos + Vector3(0.0, 0.24, 0.0), bpole_mat, 6)
-			_add_sphere(root, 0.052, bl_pos + Vector3(0.0, 0.50, 0.0), _lamp_bulb_mat)
+			_no_shadow(_add_sphere(root, 0.052, bl_pos + Vector3(0.0, 0.50, 0.0), _lamp_bulb_mat))
 			_add_lamp_pool(root, Vector3(bl_pos.x, base_y + 0.078, bl_pos.z), 0.95)
 
 
@@ -2523,7 +2622,7 @@ func _build_house(root: Node3D, pos: Vector3, footprint: Vector2, wall_h: float,
 	var house := Node3D.new()
 	house.position = pos
 	house.rotation.y = rot_y
-	house.scale = Vector3(1.22, 1.35, 1.22)
+	house.scale = Vector3(1.0, 1.30, 1.0)
 	root.add_child(house)
 
 	var wall_shades := [Color("#e6dcc9"), Color("#dbd0ba"), Color("#d2c3aa")]
@@ -2566,17 +2665,18 @@ func _build_house(root: Node3D, pos: Vector3, footprint: Vector2, wall_h: float,
 	if add_dormer:
 		var d_x: float = (footprint.x + 0.16) * 0.5 * 0.46
 		var dormer := Node3D.new()
-		dormer.position = Vector3(d_x, wall_base + wall_h + roof_h * 0.34, 0.0)
+		dormer.position = Vector3(d_x, wall_base + wall_h + roof_h * 0.40, 0.0)
 		dormer.rotation.y = PI * 0.5
 		house.add_child(dormer)
-		_add_box(dormer, Vector3(0.22, 0.20, 0.28), Vector3.ZERO, wall_mat)
-		_add_prism_roof(dormer, Vector3(0.26, 0.12, 0.32), Vector3(0.0, 0.15, 0.0), roof_mat)
-		_add_box(dormer, Vector3(0.11, 0.11, 0.03), Vector3(0.0, 0.01, 0.145), _get_win_mat(powered))
+		_add_box(dormer, Vector3(0.20, 0.18, 0.24), Vector3.ZERO, wall_mat)
+		_add_prism_roof(dormer, Vector3(0.24, 0.11, 0.28), Vector3(0.0, 0.14, 0.0), roof_mat)
+		_add_box(dormer, Vector3(0.10, 0.10, 0.03), Vector3(0.0, 0.01, 0.125), _get_win_mat(powered))
 
-	# Brick chimney with stone cap + delicate chimney smoke wisps (Issue #2 living city)
-	var ch_pos := Vector3(footprint.x * 0.28, wall_base + wall_h + roof_h * 0.50, -footprint.y * 0.20)
-	_add_box(house, Vector3(0.12, roof_h * 0.90, 0.12), ch_pos, chimney_mat)
-	_add_box(house, Vector3(0.155, 0.035, 0.155), Vector3(ch_pos.x, wall_base + wall_h + roof_h * 0.95, ch_pos.z), stone_mat)
+	# Brick chimney placed on opposite roof slope when dormer is present (prevents clipping)
+	var ch_x: float = -footprint.x * 0.26 if add_dormer else footprint.x * 0.28
+	var ch_pos := Vector3(ch_x, wall_base + wall_h + roof_h * 0.50, -footprint.y * 0.20)
+	_add_box(house, Vector3(0.11, roof_h * 0.90, 0.11), ch_pos, chimney_mat)
+	_add_box(house, Vector3(0.145, 0.035, 0.145), Vector3(ch_pos.x, wall_base + wall_h + roof_h * 0.95, ch_pos.z), stone_mat)
 	if roof_idx % 2 == 0:
 		for si in range(2):
 			var hpuff := _add_sphere(house, 0.065, Vector3(ch_pos.x, wall_base + wall_h + roof_h * 1.05, ch_pos.z), _house_smoke_mat)
@@ -2585,36 +2685,52 @@ func _build_house(root: Node3D, pos: Vector3, footprint: Vector2, wall_h: float,
 			hpuff.set_meta("smoke_phase", float(si) * 0.5 + float(roof_idx) * 0.23 + pos.x * 0.31)
 
 	# Wooden front door + doorstep + warm wall lantern
-	_add_box(house, Vector3(0.16, 0.24, 0.04), Vector3(0.0, wall_base + 0.12, hz + 0.015), door_mat)
-	_add_box(house, Vector3(0.22, 0.045, 0.12), Vector3(0.0, 0.022, hz + 0.06), stone_mat)
+	_add_box(house, Vector3(0.14, 0.23, 0.04), Vector3(0.0, wall_base + 0.115, hz + 0.015), door_mat)
+	_add_box(house, Vector3(0.20, 0.045, 0.10), Vector3(0.0, 0.022, hz + 0.055), stone_mat)
 	if powered:
-		_add_sphere(house, 0.026, Vector3(0.11, wall_base + 0.21, hz + 0.045), _lamp_bulb_mat)
+		_no_shadow(_add_sphere(house, 0.025, Vector3(0.10, wall_base + 0.20, hz + 0.042), _lamp_bulb_mat))
 
-	# Optional wooden covered porch (sprite sheet Row 1 col 2)
+	# Optional wooden covered porch sized compactly around the doorway (clears side windows)
 	if add_porch:
-		_add_box(house, Vector3(0.38, 0.04, 0.20), Vector3(0.0, plinth_h - 0.01, hz + 0.12), timber_mat)
-		_add_box(house, Vector3(0.40, 0.04, 0.22), Vector3(0.0, wall_base + 0.28, hz + 0.12), roof_mat)
-		_add_cyl(house, 0.018, 0.02, 0.28, Vector3(-0.16, wall_base + 0.14, hz + 0.19), timber_mat, 6)
-		_add_cyl(house, 0.018, 0.02, 0.28, Vector3(0.16, wall_base + 0.14, hz + 0.19), timber_mat, 6)
+		_add_box(house, Vector3(0.28, 0.04, 0.18), Vector3(0.0, plinth_h - 0.01, hz + 0.10), timber_mat)
+		_add_box(house, Vector3(0.30, 0.035, 0.20), Vector3(0.0, wall_base + 0.27, hz + 0.11), roof_mat)
+		_add_cyl(house, 0.016, 0.018, 0.27, Vector3(-0.12, wall_base + 0.135, hz + 0.17), timber_mat, 6)
+		_add_cyl(house, 0.016, 0.018, 0.27, Vector3(0.12, wall_base + 0.135, hz + 0.17), timber_mat, 6)
 
-	# Glowing windows on front (+Z), back (-Z) and sides with tiny flower boxes
-	var win_w: float = 0.13
-	var win_h: float = minf(0.16, wall_h * 0.44)
+	# Glowing windows on front (+Z), back (-Z) and sides with flower boxes spaced clear of the door/porch
+	var win_w: float = 0.115
+	var win_h: float = minf(0.15, wall_h * 0.42)
 	var win_y: float = wall_base + wall_h * 0.56
 	var cols: int = 2 if footprint.x < 0.95 else 3
 	for c in range(cols):
-		var wx: float = ((float(c) + 0.5) / float(cols) - 0.5) * (footprint.x * 0.72)
+		var wx: float = (-0.34 if c == 0 else 0.34) * footprint.x if cols == 2 else ((float(c) + 0.5) / float(cols) - 0.5) * (footprint.x * 0.72)
 		if absf(wx) < 0.12 and cols == 3:
 			_add_box(house, Vector3(win_w, win_h, 0.03), Vector3(wx, win_y + 0.05, hz + 0.012), win_mat)
 		else:
 			_add_box(house, Vector3(win_w, win_h, 0.03), Vector3(wx, win_y, hz + 0.012), win_mat)
-			_add_box(house, Vector3(win_w + 0.03, 0.035, 0.055), Vector3(wx, win_y - win_h * 0.58, hz + 0.03), timber_mat)
-			_add_sphere(house, 0.028, Vector3(wx, win_y - win_h * 0.58 + 0.03, hz + 0.035), bush_mat, Vector3(1.8, 0.75, 0.9))
+			_add_box(house, Vector3(win_w + 0.025, 0.032, 0.05), Vector3(wx, win_y - win_h * 0.58, hz + 0.028), timber_mat)
+			_add_sphere(house, 0.025, Vector3(wx, win_y - win_h * 0.58 + 0.028, hz + 0.032), bush_mat, Vector3(1.6, 0.72, 0.85))
 		_add_box(house, Vector3(win_w, win_h, 0.03), Vector3(wx, win_y, -hz - 0.012), win_mat)
 	# Side windows & gable attic window
 	_add_box(house, Vector3(0.03, win_h, win_w), Vector3(hx + 0.012, win_y, 0.0), win_mat)
 	_add_box(house, Vector3(0.03, win_h, win_w), Vector3(-hx - 0.012, win_y, 0.0), win_mat)
-	_add_box(house, Vector3(0.09, 0.09, 0.03), Vector3(0.0, wall_base + wall_h + roof_h * 0.34, hz + 0.088), win_mat)
+	_add_box(house, Vector3(0.085, 0.085, 0.03), Vector3(0.0, wall_base + wall_h + roof_h * 0.34, hz + 0.088), win_mat)
+
+
+static func get_residential_layout(level: int, variant_hash: int = 0) -> Array:
+	# All Lv 1-2 footprints (including +0.16 roof overhang and +0.21 porch) stay strictly inside fence inner edge +-0.84
+	if level == 1:
+		return [
+			{"pos": Vector3(-0.42, 0.0, -0.38), "fp": Vector2(0.66, 0.58), "wh": 0.38, "rh": 0.34, "rot": 0.0, "dormer": false, "porch": (variant_hash % 2 == 0)},
+			{"pos": Vector3(0.40, 0.0, 0.34), "fp": Vector2(0.64, 0.56), "wh": 0.40, "rh": 0.34, "rot": -PI * 0.5, "dormer": false, "porch": (variant_hash % 2 == 1)},
+		]
+	if level == 2:
+		return [
+			{"pos": Vector3(-0.42, 0.0, -0.44), "fp": Vector2(0.64, 0.52), "wh": 0.46, "rh": 0.36, "rot": 0.0, "dormer": true, "porch": false},
+			{"pos": Vector3(0.42, 0.0, -0.44), "fp": Vector2(0.64, 0.52), "wh": 0.48, "rh": 0.36, "rot": 0.0, "dormer": false, "porch": true},
+			{"pos": Vector3(0.0, 0.0, 0.42), "fp": Vector2(1.10, 0.56), "wh": 0.54, "rh": 0.40, "rot": 0.0, "dormer": true, "porch": false},
+		]
+	return []
 
 
 func _build_residential(root: Node3D, tile: Dictionary) -> void:
@@ -2628,27 +2744,26 @@ func _build_residential(root: Node3D, tile: Dictionary) -> void:
 	var r1: int = h0 % ROOF_COLORS.size()
 	var r2: int = (h0 + 1 + (h0 % 2)) % ROOF_COLORS.size()
 	var r3: int = (h0 + 2) % ROOF_COLORS.size()
+	var roof_ids := [r1, r2, r3]
 
-	# Warm stone front path, garden bush, and low wooden yard fence
+	# Warm stone front path, garden bush (Lv 1-2 only so Lv 3 townhouse doesn't bury it), and wooden yard fence
 	var path_mat := _get_textured_mat("sand_path_pbr", Color("#d4c5a6"), "stone", 0.86, 0.0, 1.5, 0.32)
-	_add_box(root, Vector3(0.24, 0.025, 0.45), Vector3(0.0, 0.012, 0.68), path_mat)
-	var bush_mat := _get_mat("fol_g_1", GREEN_FOLIAGE[1], 0.82)
-	_add_sphere(root, 0.13, Vector3(-0.62, 0.11, 0.62), bush_mat)
 	if level <= 2:
+		_add_box(root, Vector3(0.24, 0.025, 0.45), Vector3(0.0, 0.012, 0.68), path_mat)
+		var bush_mat := _get_mat("fol_g_1", GREEN_FOLIAGE[1], 0.82)
+		_add_sphere(root, 0.11, Vector3(-0.60, 0.10, 0.62), bush_mat)
 		var fence_mat := _get_textured_mat("wood_fence_pbr", Color("#7c624a"), "wood", 0.88, 0.0, 2.0, 0.35)
 		_add_box(root, Vector3(0.55, 0.12, 0.04), Vector3(-0.56, 0.06, 0.86), fence_mat)
 		_add_box(root, Vector3(0.55, 0.12, 0.04), Vector3(0.56, 0.06, 0.86), fence_mat)
 		_add_box(root, Vector3(0.04, 0.12, 1.72), Vector3(-0.86, 0.06, 0.0), fence_mat)
 		_add_box(root, Vector3(0.04, 0.12, 1.72), Vector3(0.86, 0.06, 0.0), fence_mat)
-
-	if level == 1:
-		_build_house(root, Vector3(-0.42, 0.0, -0.34), Vector2(0.74, 0.68), 0.38, 0.34, r1, powered, 0.0, false, (h0 % 2 == 0))
-		_build_house(root, Vector3(0.42, 0.0, 0.32), Vector2(0.74, 0.68), 0.40, 0.34, r2, powered, deg_to_rad(90.0), false, (h0 % 2 == 1))
-	elif level == 2:
-		_build_house(root, Vector3(-0.44, 0.0, -0.40), Vector2(0.72, 0.66), 0.46, 0.36, r1, powered, 0.0, true, false)
-		_build_house(root, Vector3(0.44, 0.0, -0.40), Vector2(0.72, 0.66), 0.48, 0.36, r2, powered, deg_to_rad(90.0), false, true)
-		_build_house(root, Vector3(0.0, 0.0, 0.42), Vector2(1.16, 0.68), 0.54, 0.40, r3, powered, 0.0, true, false)
+		var houses := get_residential_layout(level, h0)
+		for hi in range(houses.size()):
+			var hs: Dictionary = houses[hi]
+			_build_house(root, hs.pos as Vector3, hs.fp as Vector2, float(hs.wh), float(hs.rh), roof_ids[hi % roof_ids.size()], powered, float(hs.rot), bool(hs.dormer), bool(hs.porch))
 	else:
+		# Lv 3 townhouse residence with clean exterior front walkway
+		_add_box(root, Vector3(0.28, 0.025, 0.24), Vector3(0.0, 0.012, 0.82), path_mat)
 		# Lv 3 townhouse residence with stone plinth, timber trim, balconies, front dormers & entrance flower beds
 		var wall_mat := _get_textured_mat("house_wall_pbr_0", Color("#e6dcc9"), "wall", 0.82, 0.0, 1.6, 0.28)
 		var stone_mat := _get_textured_mat("house_stone_pbr", Color("#a89f90"), "stone", 0.88, 0.0, 1.8, 0.42)
@@ -2752,7 +2867,7 @@ func _build_commercial(root: Node3D, tile: Dictionary) -> void:
 	elif level == 2:
 		_add_box(root, Vector3(1.38, 0.12, 1.26), Vector3(0.0, 0.06, 0.0), pad_mat)
 		_add_box(root, Vector3(1.34, 1.12, 1.22), Vector3(0.0, 0.62, 0.0), blue_mat)
-		_add_box(root, Vector3(1.24, 0.44, 1.14), Vector3(0.0, 0.88, 0.0), sky_mat)
+		_add_box(root, Vector3(1.36, 0.16, 1.24), Vector3(0.0, 0.98, 0.0), sky_mat)
 		var awn2 := _add_box(root, Vector3(1.28, 0.07, 0.30), Vector3(0.0, 0.46, 0.72), awning_mat)
 		awn2.rotation.x = deg_to_rad(20.0)
 		_add_box(root, Vector3(0.84, 0.12, 0.05), Vector3(0.0, 1.12, 0.64), trim_mat)
@@ -2815,39 +2930,47 @@ func _build_industrial(root: Node3D, tile: Dictionary) -> void:
 	var door_mat := _get_mat("ind_garage", Color("#696f75"), 0.62, 0.38)
 	var pipe_mat := _get_mat("ind_pipe", Color("#85888a"), 0.52, 0.42)
 
-	# Factory main brick hall (sprite sheet Row 2 col 2)
-	_add_box(root, Vector3(1.48, 0.88, 1.36), Vector3(-0.08, 0.44, 0.06), wall_mat)
+	# Factory main brick hall (slightly narrower on Lv 1 so exterior silo sits cleanly on pad)
+	var hall_w: float = 1.36 if level == 1 else 1.48
+	var hall_x: float = -0.14 if level == 1 else -0.08
+	_add_box(root, Vector3(hall_w, 0.88, 1.36), Vector3(hall_x, 0.44, 0.06), wall_mat)
 
 	# Sawtooth roof bays with bright skylight strips
-	_add_prism_roof(root, Vector3(0.58, 0.36, 1.30), Vector3(-0.44, 1.04, 0.06), roof_mat)
-	_add_box(root, Vector3(0.06, 0.18, 1.18), Vector3(-0.22, 1.01, 0.06), skylight_mat)
+	_add_prism_roof(root, Vector3(0.56, 0.36, 1.30), Vector3(-0.46, 1.04, 0.06), roof_mat)
+	_add_box(root, Vector3(0.06, 0.18, 1.18), Vector3(-0.25, 1.01, 0.06), skylight_mat)
 	if level >= 2:
-		_add_prism_roof(root, Vector3(0.58, 0.36, 1.30), Vector3(0.16, 1.04, 0.06), roof_mat)
-		_add_box(root, Vector3(0.06, 0.18, 1.18), Vector3(0.38, 1.01, 0.06), skylight_mat)
+		_add_prism_roof(root, Vector3(0.48, 0.36, 1.30), Vector3(0.12, 1.04, 0.06), roof_mat)
+		_add_box(root, Vector3(0.06, 0.18, 1.18), Vector3(0.30, 1.01, 0.06), skylight_mat)
 	else:
-		_add_cyl(root, 0.20, 0.20, 0.56, Vector3(0.32, 0.28, 0.26), pipe_mat, 14)
+		_add_cyl(root, 0.17, 0.17, 0.72, Vector3(0.72, 0.36, 0.34), pipe_mat, 14)
+		_add_cyl(root, 0.18, 0.18, 0.05, Vector3(0.72, 0.73, 0.34), iron_mat, 14)
 
 	# Recessed steel roll-up garage door
-	_add_box(root, Vector3(0.52, 0.48, 0.05), Vector3(0.28, 0.25, 0.74), door_mat)
-	_add_box(root, Vector3(0.58, 0.06, 0.08), Vector3(0.28, 0.51, 0.75), iron_mat)
+	var door_x: float = 0.20 if level == 1 else 0.28
+	_add_box(root, Vector3(0.52, 0.48, 0.05), Vector3(door_x, 0.25, 0.74), door_mat)
+	_add_box(root, Vector3(0.58, 0.06, 0.08), Vector3(door_x, 0.51, 0.75), iron_mat)
 
-	# External bent steel pipes along side wall
-	_add_cyl(root, 0.045, 0.045, 0.52, Vector3(-0.84, 0.32, 0.32), pipe_mat, 8)
-	_add_cyl(root, 0.045, 0.045, 0.52, Vector3(-0.84, 0.32, 0.14), pipe_mat, 8)
-	_add_box(root, Vector3(0.10, 0.09, 0.36), Vector3(-0.80, 0.54, 0.23), pipe_mat)
+	# External bent steel pipes along lower left side wall (strictly below upper clerestory windows)
+	_add_cyl(root, 0.045, 0.045, 0.42, Vector3(-0.85, 0.23, 0.32), pipe_mat, 8)
+	_add_cyl(root, 0.045, 0.045, 0.42, Vector3(-0.85, 0.23, 0.14), pipe_mat, 8)
+	_add_box(root, Vector3(0.10, 0.08, 0.34), Vector3(-0.82, 0.43, 0.23), pipe_mat)
 
-	# Glowing factory windows (front, rear, and upper side clerestory)
+	# Glowing factory windows (front, rear, and upper side clerestory clear of pipes & smokestack)
 	for col in range(2):
-		_add_box(root, Vector3(0.24, 0.18, 0.03), Vector3(-0.54 + float(col) * 0.36, 0.48, 0.75), win_mat)
-		_add_box(root, Vector3(0.24, 0.18, 0.03), Vector3(-0.54 + float(col) * 0.36, 0.48, -0.635), win_mat)
+		_add_box(root, Vector3(0.24, 0.18, 0.03), Vector3(-0.56 + float(col) * 0.36, 0.48, 0.75), win_mat)
+		_add_box(root, Vector3(0.24, 0.18, 0.03), Vector3(-0.56 + float(col) * 0.36, 0.48, -0.635), win_mat)
 	for sw in range(2):
-		var sz_w: float = -0.26 + float(sw) * 0.52
-		_add_box(root, Vector3(0.03, 0.18, 0.24), Vector3(0.675, 0.58, sz_w), win_mat)
-		_add_box(root, Vector3(0.03, 0.16, 0.22), Vector3(-0.835, 0.62, sz_w), win_mat)
+		var sz_l: float = -0.26 + float(sw) * 0.52
+		var sz_r: float = -0.06 + float(sw) * 0.48
+		if level >= 2:
+			_add_box(root, Vector3(0.03, 0.18, 0.22), Vector3(0.675, 0.58, sz_r), win_mat)
+		elif sw == 0:
+			_add_box(root, Vector3(0.03, 0.18, 0.22), Vector3(0.555, 0.58, -0.10), win_mat)
+		_add_box(root, Vector3(0.03, 0.16, 0.22), Vector3(-0.835, 0.69, sz_l), win_mat)
 
-	# Tapered brick smokestack + iron collar bands + animated smoke puffs
+	# Tapered brick smokestack + iron collar bands + animated smoke puffs (clear of sawtooth bays)
 	var stack_h: float = 1.54 if level >= 2 else 1.32
-	var stack_pos := Vector3(0.56, stack_h * 0.5, -0.44)
+	var stack_pos := Vector3(0.62, stack_h * 0.5, -0.46)
 	_add_box(root, Vector3(0.42, 0.26, 0.42), Vector3(stack_pos.x, 0.13, stack_pos.z), wall_mat)
 	_add_cyl(root, 0.11, 0.19, stack_h, stack_pos, stack_mat, 14)
 	_add_cyl(root, 0.135, 0.135, 0.07, Vector3(stack_pos.x, stack_h - 0.18, stack_pos.z), iron_mat, 14)
@@ -2875,12 +2998,12 @@ func _build_park(root: Node3D, tile: Dictionary) -> void:
 	var fwater_mat := _get_mat("fountain_water", Color("#4a7d84"), 0.15)
 	var jet_mat := _get_mat("fountain_jet", Color("#b8ccd0"), 0.2)
 	_add_cyl(root, 0.42, 0.44, 0.14, Vector3(0.0, 0.08, 0.0), stone_mat, 16)
-	_add_cyl(root, 0.34, 0.34, 0.08, Vector3(0.0, 0.13, 0.0), fwater_mat, 16)
+	_no_shadow(_add_cyl(root, 0.34, 0.34, 0.08, Vector3(0.0, 0.13, 0.0), fwater_mat, 16))
 	_add_cyl(root, 0.08, 0.11, 0.24, Vector3(0.0, 0.24, 0.0), stone_mat, 10)
 	_add_cyl(root, 0.21, 0.15, 0.07, Vector3(0.0, 0.36, 0.0), stone_mat, 12)
-	_add_cyl(root, 0.17, 0.17, 0.03, Vector3(0.0, 0.39, 0.0), fwater_mat, 12)
+	_no_shadow(_add_cyl(root, 0.17, 0.17, 0.03, Vector3(0.0, 0.39, 0.0), fwater_mat, 12))
 	_add_cyl(root, 0.045, 0.06, 0.14, Vector3(0.0, 0.46, 0.0), stone_mat, 8)
-	var jet := _add_sphere(root, 0.085, Vector3(0.0, 0.56, 0.0), jet_mat, Vector3(0.85, 1.45, 0.85))
+	var jet := _no_shadow(_add_sphere(root, 0.085, Vector3(0.0, 0.56, 0.0), jet_mat, Vector3(0.85, 1.45, 0.85)))
 	jet.set_meta("anim_kind", "fountain")
 	jet.set_meta("jet_phase", float(int(tile.x) + int(tile.y)) * 0.6)
 
@@ -2910,7 +3033,7 @@ func _build_park(root: Node3D, tile: Dictionary) -> void:
 			_add_box(root, Vector3(0.22, 0.10, 0.22), Vector3(px, 0.06, pz), stone_mat)
 			_add_sphere(root, 0.075, Vector3(px, 0.13, pz), bush_mat, Vector3(1.2, 0.75, 1.2))
 			var fmat := _get_mat("flower_%d" % (absi(int((px + pz) * 10.0)) % FLOWER_COLORS.size()), FLOWER_COLORS[absi(int((px - pz) * 10.0)) % FLOWER_COLORS.size()], 0.7)
-			_add_sphere(root, 0.036, Vector3(px + 0.03, 0.17, pz - 0.02), fmat)
+			_no_shadow(_add_sphere(root, 0.036, Vector3(px + 0.03, 0.17, pz - 0.02), fmat))
 
 	# Wooden benches + warm park lantern
 	var bench_mat := _get_textured_mat("park_bench_pbr", Color("#7a5a42"), "wood", 0.84, 0.0, 1.2, 0.32)
@@ -2920,7 +3043,7 @@ func _build_park(root: Node3D, tile: Dictionary) -> void:
 	_add_box(root, Vector3(0.32, 0.08, 0.03), Vector3(0.0, 0.13, 0.62), bench_mat)
 	var pole_mat := _get_mat("lamp_pole", Color("#3a3d42"), 0.55, 0.45)
 	_add_cyl(root, 0.02, 0.028, 0.58, Vector3(0.38, 0.29, -0.32), pole_mat, 6)
-	_add_sphere(root, 0.05, Vector3(0.38, 0.60, -0.32), _lamp_bulb_mat)
+	_no_shadow(_add_sphere(root, 0.05, Vector3(0.38, 0.60, -0.32), _lamp_bulb_mat))
 	_add_lamp_pool(root, Vector3(0.38, 0.045, -0.32), 1.05)
 
 	# Two layered pines & two blossoming accent trees framing the plaza
@@ -2936,7 +3059,7 @@ func _build_park(root: Node3D, tile: Dictionary) -> void:
 	root.add_child(garland)
 	for gi in range(8):
 		var ga: float = float(gi) * TAU / 8.0
-		_add_sphere(garland, 0.032, Vector3(cos(ga) * 0.48, 0.34 + sin(ga * 2.0) * 0.05, sin(ga) * 0.48), _lamp_bulb_mat)
+		_no_shadow(_add_sphere(garland, 0.032, Vector3(cos(ga) * 0.48, 0.34 + sin(ga * 2.0) * 0.05, sin(ga) * 0.48), _lamp_bulb_mat))
 
 
 func _build_power(root: Node3D, tile: Dictionary) -> void:
@@ -2965,7 +3088,7 @@ func _build_power(root: Node3D, tile: Dictionary) -> void:
 	_add_cyl(root, 0.048, 0.135, 1.98, Vector3(0.0, 1.04, 0.0), tower_mat, 14)
 	var nac := _add_cyl(root, 0.09, 0.11, 0.42, Vector3(0.0, 2.04, 0.02), tower_mat, 12)
 	nac.rotation.x = PI * 0.5
-	_add_sphere(root, 0.055, Vector3(0.0, 2.16, -0.06), beacon_mat)
+	_no_shadow(_add_sphere(root, 0.055, Vector3(0.0, 2.16, -0.06), beacon_mat))
 
 	# Rotating 3-blade rotor with tapered airfoil blades
 	var rotor := Node3D.new()
@@ -3063,10 +3186,10 @@ func _create_car_node(col: Color) -> Node3D:
 			wh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_add_box(car, Vector3(0.24, 0.11, 0.42), Vector3(0.0, 0.095, 0.0), body_mat)
 	_add_box(car, Vector3(0.18, 0.09, 0.22), Vector3(0.0, 0.185, -0.02), glass_mat)
-	_add_box(car, Vector3(0.06, 0.045, 0.03), Vector3(-0.07, 0.10, 0.22), _headlight_mat)
-	_add_box(car, Vector3(0.06, 0.045, 0.03), Vector3(0.07, 0.10, 0.22), _headlight_mat)
-	_add_box(car, Vector3(0.06, 0.04, 0.025), Vector3(-0.07, 0.10, -0.215), _taillight_mat)
-	_add_box(car, Vector3(0.06, 0.04, 0.025), Vector3(0.07, 0.10, -0.215), _taillight_mat)
+	_no_shadow(_add_box(car, Vector3(0.06, 0.045, 0.03), Vector3(-0.07, 0.10, 0.22), _headlight_mat))
+	_no_shadow(_add_box(car, Vector3(0.06, 0.045, 0.03), Vector3(0.07, 0.10, 0.22), _headlight_mat))
+	_no_shadow(_add_box(car, Vector3(0.06, 0.04, 0.025), Vector3(-0.07, 0.10, -0.215), _taillight_mat))
+	_no_shadow(_add_box(car, Vector3(0.06, 0.04, 0.025), Vector3(0.07, 0.10, -0.215), _taillight_mat))
 	_add_headlight_beam(car, 0.22, 0.38, 0.72)
 	return car
 
@@ -3758,14 +3881,14 @@ func _create_transit_vehicle_node(kind: String) -> Node3D:
 		var p2 := _add_box(veh, Vector3(0.025, 0.18, 0.025), Vector3(0.0, 0.37, 0.08), metal_mat)
 		p2.rotation.x = deg_to_rad(-28.0)
 		_add_box(veh, Vector3(0.22, 0.025, 0.03), Vector3(0.0, 0.46, 0.0), metal_mat)
-		_add_box(veh, Vector3(0.18, 0.035, 0.025), Vector3(0.0, 0.255, length * 0.5 + 0.008), _headlight_mat)
+		_no_shadow(_add_box(veh, Vector3(0.18, 0.035, 0.025), Vector3(0.0, 0.255, length * 0.5 + 0.008), _headlight_mat))
 	else:
 		# Compact rooftop AC pod for buses
 		_add_box(veh, Vector3(0.18, 0.045, 0.24), Vector3(0.0, 0.315, -0.04), trim_mat)
-	_add_box(veh, Vector3(0.07, 0.05, 0.03), Vector3(-0.09, 0.11, length * 0.5 + 0.01), _headlight_mat)
-	_add_box(veh, Vector3(0.07, 0.05, 0.03), Vector3(0.09, 0.11, length * 0.5 + 0.01), _headlight_mat)
-	_add_box(veh, Vector3(0.07, 0.04, 0.025), Vector3(-0.09, 0.11, -length * 0.5 - 0.01), _taillight_mat)
-	_add_box(veh, Vector3(0.07, 0.04, 0.025), Vector3(0.09, 0.11, -length * 0.5 - 0.01), _taillight_mat)
+	_no_shadow(_add_box(veh, Vector3(0.07, 0.05, 0.03), Vector3(-0.09, 0.11, length * 0.5 + 0.01), _headlight_mat))
+	_no_shadow(_add_box(veh, Vector3(0.07, 0.05, 0.03), Vector3(0.09, 0.11, length * 0.5 + 0.01), _headlight_mat))
+	_no_shadow(_add_box(veh, Vector3(0.07, 0.04, 0.025), Vector3(-0.09, 0.11, -length * 0.5 - 0.01), _taillight_mat))
+	_no_shadow(_add_box(veh, Vector3(0.07, 0.04, 0.025), Vector3(0.09, 0.11, -length * 0.5 - 0.01), _taillight_mat))
 	_add_headlight_beam(veh, length * 0.5 + 0.01, 0.48 if is_tram else 0.42, 0.96 if is_tram else 0.82)
 	return veh
 
