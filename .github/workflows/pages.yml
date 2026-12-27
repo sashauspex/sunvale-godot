@@ -24,9 +24,11 @@ jobs:
       - name: Run Godot headless tests
         run: |
           set -euo pipefail
+          idx=0
           for t in tests/test_*.gd; do
+            idx=$((idx+1))
             echo "=== Running $t ==="
-            timeout 60 ./Godot_v4.8-stable_linux.x86_64 --headless --path . --script "res://$t"
+            timeout 60 ./Godot_v4.8-stable_linux.x86_64 --headless --path . --script "res://$t" || exit $((10+idx))
           done
   build:
     needs: test
