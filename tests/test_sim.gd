@@ -203,7 +203,16 @@ func _init() -> void:
 
 	# 12. Debt freezes growth & unpowered residential stays capped at level 1
 	var debt_c := Sim.create_city(2026, 24, 18, true)
-	var debt_h: Dictionary = CityState.get_tile(debt_c, 7, int(debt_c.outside_connection.y) - 1)
+	var debt_h: Dictionary = {}
+	for dy_r in range(int(debt_c.height)):
+		for dx_r in range(int(debt_c.width)):
+			var cand: Dictionary = debt_c.grid[dy_r][dx_r]
+			if cand.type == Constants.TILE_TYPE.RESIDENTIAL:
+				debt_h = cand
+				break
+		if not debt_h.is_empty():
+			break
+	_assert(not debt_h.is_empty(), "starter city contains residential tile", 44)
 	debt_h.growth = 90
 	debt_c.funds = -500
 	Sim.step_simulation(debt_c, func() -> float: return 0.5)
