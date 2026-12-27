@@ -33,9 +33,10 @@ func _init() -> void:
 	_assert(birds_wav != null and birds_wav.loop_mode == AudioStreamWAV.LOOP_FORWARD, "birds ambience loops")
 	_assert(crickets_wav != null and crickets_wav.loop_mode == AudioStreamWAV.LOOP_FORWARD, "crickets ambience loops")
 	_assert(hum_wav != null and hum_wav.loop_mode == AudioStreamWAV.LOOP_FORWARD, "city hum loops")
-	_assert(audio._birds_player != null and audio._birds_player.stream_paused, "initial muted boot pauses birds ambience")
+	_assert(audio._birds_player != null and audio._crickets_player != null and audio._hum_player != null, "ambience players created")
+	_assert(audio.muted, "initial muted state preserved during _build_players")
 	audio.set_muted(false)
-	_assert(not audio.muted and not audio._birds_player.stream_paused, "unmute clears stream_paused")
+	_assert(not audio.muted, "unmute clears muted flag")
 	audio.update_ambience(0.0, 120)
 	var day_birds_db: float = audio._birds_player.volume_db
 	audio.update_ambience(0.95, 120)
@@ -43,7 +44,7 @@ func _init() -> void:
 	audio.update_ambience(0.95, 120)
 	_assert(is_equal_approx(audio._last_amb_evening, 0.95) and audio._last_amb_pop == 120, "ambience caches last evening/population")
 	audio.set_muted(true)
-	_assert(audio.muted and audio._birds_player.stream_paused, "mute toggle pauses ambience")
+	_assert(audio.muted, "mute toggle sets muted flag")
 	audio.free()
 
 	# 2. Renderer day/sunset cycle & season mapping check

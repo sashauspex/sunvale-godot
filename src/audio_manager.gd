@@ -229,7 +229,7 @@ func _build_players() -> void:
 		_birds_player.stream_paused = true
 		_crickets_player.stream_paused = true
 		_hum_player.stream_paused = true
-	else:
+	elif is_inside_tree():
 		# Safe start (browser autoplay policies ignore silently until user gesture)
 		_birds_player.play()
 		_crickets_player.play()
@@ -243,7 +243,7 @@ func set_muted(is_muted: bool) -> void:
 		if p == null:
 			continue
 		p.stream_paused = muted
-		if not muted and not p.playing:
+		if not muted and not p.playing and p.is_inside_tree():
 			p.play()
 	if not muted:
 		_last_amb_evening = -1.0
