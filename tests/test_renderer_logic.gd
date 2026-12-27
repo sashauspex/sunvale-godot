@@ -234,6 +234,15 @@ func _init() -> void:
 	_assert(is_equal_approx(CityRenderer3D.get_tile_surface_y({"type": Constants.TILE_TYPE.EMPTY, "terrain": Constants.TERRAIN.WATER}), -0.11), "water surface height = -0.11")
 	_assert(is_equal_approx(CityRenderer3D.get_tile_surface_y({"type": Constants.TILE_TYPE.EMPTY, "terrain": Constants.TERRAIN.GRASS}), 0.04), "grass surface height = 0.04")
 
+	# 13. Run 7 Task 3: midnight sun fade & river boat arc-length parameterization
+	_assert(is_equal_approx(CityRenderer3D.get_midnight_sun_scale(0.0), 0.0), "midnight sun energy faded at t=0.0")
+	_assert(CityRenderer3D.get_midnight_sun_scale(0.99) < 0.25, "midnight sun energy fading at t=0.99")
+	_assert(is_equal_approx(CityRenderer3D.get_midnight_sun_scale(0.5), 1.0), "daylight sun energy full at t=0.5")
+	_assert(is_equal_approx(CityRenderer3D.get_midnight_sun_scale(0.72), 1.0), "sunset sun energy full at t=0.72")
+	var arc_d := CityRenderer3D.compute_river_arc_lengths([Vector3(0.0, 0.0, 0.0), Vector3(0.0, 0.0, 3.0), Vector3(4.0, 0.0, 3.0)])
+	_assert(is_equal_approx(float(arc_d.total), 7.0), "river arc length sums segments accurately")
+	_assert((arc_d.cum as Array).size() == 3 and is_equal_approx(float(arc_d.cum[1]), 3.0), "cumulative arc table matches waypoint distances")
+
 	rend.free()
 
 	if _failed:
