@@ -6,13 +6,15 @@ const Sim = preload("res://src/sim.gd")
 
 
 var _failed: bool = false
+var _fail_code: int = 0
 
 
 func _assert(cond: bool, msg: String, code: int = 1) -> void:
 	if not cond:
+		if not _failed:
+			_fail_code = code
 		_failed = true
 		printerr("FAIL: " + msg)
-		quit(code)
 
 
 func _connect_edge_road(city: Dictionary, y: int, max_x: int) -> void:
@@ -288,7 +290,7 @@ func _init() -> void:
 	_assert(w_cnt == 32 and f_cnt == 36 and g_cnt == 364 and v_sum == 662 and fnv == 1648869237, "MapGen(2026) matches JS reference byte-for-byte (fnv=%d)" % fnv, 53)
 
 	if _failed:
-		quit(1)
+		quit(_fail_code)
 		return
 	print("ALL STAGE 2 SIM TESTS PASSED")
 	quit(0)
