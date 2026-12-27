@@ -41,9 +41,12 @@ var state := {
 	"is_panning": false,
 	"status_msg": "",
 	"status_timer": 0.0,
+	"status_is_error": false,
 }
 
 var _cursor_dirty: bool = true
+var _hud_dirty: bool = true
+var _insp_dirty: bool = false
 var _overlay_dirty: bool = true
 var _known_milestones: int = 0
 var _known_families: int = 0
@@ -75,6 +78,7 @@ func _cancel_active_gestures() -> void:
 	state.is_orbiting = false
 	state.is_panning = false
 	_cursor_dirty = true
+	_hud_dirty = true
 
 
 static func load_settings(path: String = SETTINGS_PATH) -> Dictionary:
@@ -134,7 +138,7 @@ func _ready() -> void:
 	_refresh_hud()
 	if corrupt_save:
 		hud.set_save_status("Повреждённое сохранение сохранено в .corrupt")
-		_show_status("Сохранение повреждено (копия в .corrupt), начата новая долина")
+		_show_status("Сохранение повреждено (копия в .corrupt), начата новая долина", true)
 	_check_pending_event_pause()
 	_maybe_show_intro()
 
@@ -164,6 +168,11 @@ func _connect_hud_signals() -> void:
 	hud.quality_changed.connect(_on_quality_changed)
 	hud.day_cycle_toggled.connect(_on_day_cycle_toggled)
 	hud.sound_toggled.connect(_on_sound_toggled)
+	hud.inspector_close_requested.connect(func() -> void:
+		state.selected_tile = null
+		_cursor_dirty = true
+		_insp_dirty = true
+	)
 
 
 func _on_sound_toggled(enabled: bool) -> void:
@@ -249,7 +258,8 @@ func _process(delta: float) -> void:
 		state.status_timer = maxf(0.0, float(state.status_timer) - dt)
 		if float(state.status_timer) == 0.0:
 			state.status_msg = ""
-			_refresh_hud()
+			state.status_is_error = false
+			_hud_dirty = true
 
 	_process_camera_keys(dt)
 
@@ -267,7 +277,22 @@ func _process(delta: float) -> void:
 	if _cursor_dirty:
 		_cursor_dirty = false
 		renderer.update_cursor_and_previews(city, state)
+		if _hud_dirty:
+			_hud_dirty = false
+			_insp_dirty = false
+			_refresh_hud()
+		elif _insp_dirty:
+			_insp_dirty = false
+			if hud != null:
+				hud.refresh_inspector(city, state)
+	elif _hud_dirty:
+		_hud_dirty = false
+		_insp_dirty = false
 		_refresh_hud()
+	elif _insp_dirty:
+		_insp_dirty = false
+		if hud != null:
+			hud.refresh_inspector(city, state)
 
 
 func _check_pending_event_pause() -> void:
@@ -364,7 +389,7 @@ func _on_save_requested() -> void:
 		_show_status("Город сохранён")
 	else:
 		hud.set_save_status("Ошибка записи сохранения")
-		_show_status("Не удалось сохранить город")
+		_show_status("Не удалось сохранить город", true)
 
 
 func _on_load_requested() -> void:
@@ -390,10 +415,10 @@ func _on_load_requested() -> void:
 		_check_pending_event_pause()
 	elif Sim.last_load_was_corrupt:
 		hud.set_save_status("Файл сохранения повреждён (копия в .corrupt)")
-		_show_status("Сохранение повреждено (копия в .corrupt)")
+		_show_status("Сохранение повреждено (копия в .corrupt)", true)
 	else:
 		hud.set_save_status("Сохранение пока отсутствует")
-		_show_status("Сохранённого города пока нет")
+		_show_status("Сохранённого города пока нет", true)
 
 
 func _on_new_starter_requested() -> void:
@@ -413,7 +438,6 @@ func _on_new_starter_requested() -> void:
 	_cursor_dirty = true
 	if Sim.save_city_to_file(city, SAVE_PATH):
 		_save_dirty = false
-	_refresh_hud()
 	_show_status("Сброшено к стартовому городу")
 
 
@@ -447,6 +471,7 @@ func _set_tool(tool_id: String) -> void:
 	state.is_painting = false
 	state.drag_start = null
 	_cursor_dirty = true
+	_hud_dirty = true
 	_refresh_hud()
 
 
@@ -465,8 +490,9 @@ func _set_speed(speed: int) -> void:
 	_refresh_hud()
 
 
-func _show_status(msg: String) -> void:
+func _show_status(msg: String, is_error: bool = false) -> void:
 	state.status_msg = msg
+	state.status_is_error = is_error
 	state.status_timer = 2.8
 	_refresh_hud()
 
@@ -487,6 +513,7 @@ func _input(event: InputEvent) -> void:
 			if _touches.is_empty():
 				_had_multi_touch = false
 			_cursor_dirty = true
+			_hud_dirty = true
 			return
 		if not st.pressed:
 			var was_single: bool = (_touches.size() == 1 and not _two_finger_active and not _had_multi_touch and _touches.has(st.index))
@@ -500,11 +527,13 @@ func _input(event: InputEvent) -> void:
 				if not modal_open:
 					_commit_tiles(to_commit_t)
 				_cursor_dirty = true
+				_hud_dirty = true
 			elif was_single and not modal_open and str(state.tool) == Constants.TOOLS.INSPECT and _touch_moved_px < 14.0:
 				var tap_pos := renderer.screen_to_tile(st.position)
 				if CityState.get_tile(city, tap_pos.x, tap_pos.y) != null:
 					state.selected_tile = tap_pos
 					_cursor_dirty = true
+					_insp_dirty = true
 			if _touches.size() < 2:
 				_two_finger_active = false
 				_touch_prev_dist = 0.0
@@ -533,6 +562,7 @@ func _input(event: InputEvent) -> void:
 					if not modal_open:
 						_commit_tiles(to_commit)
 					_cursor_dirty = true
+					_hud_dirty = true
 
 
 func _handle_screen_touch(st: InputEventScreenTouch) -> void:
@@ -550,6 +580,7 @@ func _handle_screen_touch(st: InputEventScreenTouch) -> void:
 				state.drag_start = tile_pos
 				state.preview_tiles = _compute_drag_tiles(tile_pos, tile_pos)
 				_cursor_dirty = true
+				_hud_dirty = true
 		elif _touches.size() >= 2:
 			_two_finger_active = true
 			_had_multi_touch = true
@@ -557,6 +588,7 @@ func _handle_screen_touch(st: InputEventScreenTouch) -> void:
 			state.drag_start = null
 			state.preview_tiles = []
 			_cursor_dirty = true
+			_hud_dirty = true
 			var keys := _touches.keys()
 			var p0: Vector2 = _touches[keys[0]]
 			var p1: Vector2 = _touches[keys[1]]
@@ -604,6 +636,7 @@ func _handle_screen_drag(sd: InputEventScreenDrag) -> void:
 		if next_preview != state.preview_tiles:
 			state.preview_tiles = next_preview
 			_cursor_dirty = true
+			_hud_dirty = true
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -698,11 +731,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				if CityState.get_tile(city, tile_pos.x, tile_pos.y) != null:
 					state.selected_tile = tile_pos
 					_cursor_dirty = true
+					_insp_dirty = true
 				return
 			state.is_painting = true
 			state.drag_start = tile_pos
 			state.preview_tiles = _compute_drag_tiles(tile_pos, tile_pos)
 			_cursor_dirty = true
+			_hud_dirty = true
 		return
 
 	if event is InputEventMouseMotion:
@@ -719,11 +754,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		if state.hover_tile != tile_pos:
 			state.hover_tile = tile_pos
 			_cursor_dirty = true
+			_insp_dirty = true
 		if bool(state.is_painting) and state.drag_start != null:
 			var next_preview := _compute_drag_tiles(state.drag_start, tile_pos)
 			if next_preview != state.preview_tiles:
 				state.preview_tiles = next_preview
 				_cursor_dirty = true
+				_hud_dirty = true
 
 
 func _generate_new_map() -> void:
@@ -843,7 +880,7 @@ func _commit_tiles(coords: Array) -> void:
 	elif not last_fail.is_empty():
 		if audio != null:
 			audio.play_error()
-		_show_status(last_fail)
+		_show_status(last_fail, true)
 
 
 func _refresh_hud() -> void:

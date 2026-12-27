@@ -88,18 +88,35 @@ func _init() -> void:
 	var b_oc := Sim.apply_tool(ov_city, 0, oc_y, Constants.TOOLS.BULLDOZE)
 	_assert(not bool(b_oc.ok), "outside_connection road protected from bulldoze")
 
-	# 8. Overlapping bus and tram coverage counts riders once at highest fare
+	# 8. Single stop yields zero ticket revenue; active bus+tram routes count riders once at highest fare (55% share)
 	var dual_city := Sim.create_city(2026, 24, 18, true)
 	(dual_city.completed_milestones as Array).append("town")
 	(dual_city.completed_milestones as Array).append("city")
 	var dy: int = int(dual_city.outside_connection.y)
 	var pop_total: int = int(dual_city.metrics.population)
 	Sim.apply_tool(dual_city, 6, dy, "bus_stop")
+	_assert(int(dual_city.budget.transit_revenue) == 0, "single bus stop without route earns $0 fares")
+	_assert(int(dual_city.metrics.transit_riders) == 0, "single bus stop without route has 0 riders")
+	# Placing tram_stop on top of existing bus_stop must be blocked
+	var overwrite_res := Sim.apply_tool(dual_city, 6, dy, "tram_stop")
+	_assert(not bool(overwrite_res.ok), "tram_stop cannot silently overwrite bus_stop")
+	_assert(str(CityState.get_tile(dual_city, 6, dy).get("transit_stop", "")) == "bus", "existing bus_stop preserved on blocked overwrite")
+	Sim.apply_tool(dual_city, 8, dy, "bus_stop")
 	var rev_bus: int = int(dual_city.budget.transit_revenue)
+	_assert(rev_bus > 0, "active 2-stop bus route earns ticket revenue")
 	Sim.apply_tool(dual_city, 7, dy, "tram_stop")
-	_assert(int(dual_city.metrics.transit_riders) == pop_total, "overlapping bus+tram counts each resident once")
+	Sim.apply_tool(dual_city, 9, dy, "tram_stop")
+	var expected_riders: int = int(roundf(float(pop_total) * 0.55))
+	_assert(int(dual_city.metrics.transit_riders) == expected_riders, "overlapping bus+tram counts connected riders once (55% share)")
 	_assert(int(dual_city.budget.transit_revenue) > rev_bus, "tram raises fare from bus rate")
-	_assert(int(dual_city.budget.transit_revenue) == int(floor(float(pop_total) * 1.8 + 0.5)), "overlapping bus+tram bills tram fare once per resident")
+	_assert(int(dual_city.budget.transit_revenue) == int(floor(float(pop_total) * 0.55 * 1.8 + 0.5)), "overlapping bus+tram bills tram fare once per active rider")
+	# Separate transit_upkeep from service_upkeep
+	_assert(int(dual_city.budget.transit_upkeep) == 2 * 6 + 2 * 12, "transit_upkeep sums bus and tram stops")
+	_assert(int(dual_city.budget.service_upkeep) == int(city.budget.service_upkeep), "service_upkeep excludes transit upkeep")
+
+	# 9. Nearest-neighbor ordering keeps 3+ stops ordered tightly
+	var nn_ordered := Transit._order_stops_nearest([{"x": 0, "y": 0}, {"x": 10, "y": 0}, {"x": 2, "y": 0}])
+	_assert(int(nn_ordered[1].x) == 2 and int(nn_ordered[2].x) == 10, "nearest-neighbor orders closest stop next")
 
 	if _failed:
 		quit(1)

@@ -129,14 +129,38 @@ static func place_transit_stop(city: Dictionary, x: int, y: int, kind: String) -
 		return {"ok": false, "reason": "Остановку можно ставить только на дорогу", "cost": 0}
 	if not bool(tile.connected):
 		return {"ok": false, "reason": "Дорога должна быть подключена к внешнему миру", "cost": 0}
-	if str(tile.get("transit_stop", "")) == kind:
+	var existing_stop: String = str(tile.get("transit_stop", ""))
+	if existing_stop == kind:
 		return {"ok": false, "reason": "Здесь уже есть такая остановка", "cost": 0}
+	if not existing_stop.is_empty():
+		return {"ok": false, "reason": "Сначала снесите текущую остановку", "cost": 0}
 	var cost: int = int(meta.cost)
 	if int(city.funds) < cost:
 		return {"ok": false, "reason": "Не хватает денег в казне", "cost": cost}
 	city.funds = int(city.funds) - cost
 	tile["transit_stop"] = kind
 	return {"ok": true, "action": "build_stop", "cost": cost, "tile": tile}
+
+
+static func _order_stops_nearest(stops: Array) -> Array:
+	if stops.size() <= 2:
+		return stops.duplicate()
+	var remaining: Array = stops.duplicate()
+	var ordered: Array = [remaining.pop_front()]
+	while not remaining.is_empty():
+		var last: Dictionary = ordered[ordered.size() - 1]
+		var lx: int = int(last.x)
+		var ly: int = int(last.y)
+		var best_idx: int = 0
+		var best_dist: int = 1000000
+		for i in range(remaining.size()):
+			var cand: Dictionary = remaining[i]
+			var dist: int = absi(int(cand.x) - lx) + absi(int(cand.y) - ly)
+			if dist < best_dist:
+				best_dist = dist
+				best_idx = i
+		ordered.append(remaining.pop_at(best_idx))
+	return ordered
 
 
 static func _bfs_road_path(city: Dictionary, a: Vector2i, b: Vector2i) -> Array:
@@ -202,7 +226,7 @@ static func recompute_transit(city: Dictionary) -> Dictionary:
 
 	var all_routes: Array = []
 	var upkeep: int = 0
-	var riders: int = 0
+	var riders_f: float = 0.0
 	var ticket_rev_f: float = 0.0
 	var best_traffic_red := {}
 	var best_pol_red := {}
@@ -223,6 +247,25 @@ static func recompute_transit(city: Dictionary) -> Dictionary:
 		var lv_b: float = float(meta.land_value_bonus)
 		var fare: float = float(meta.ticket_per_rider)
 		upkeep += stops.size() * int(meta.upkeep)
+
+		# Connect stops sequentially (nearest-neighbor loop) along connected roads
+		var route_active: bool = false
+		if stops.size() >= 2:
+			var ordered_stops := _order_stops_nearest(stops)
+			var route_path: Array = []
+			for i in range(ordered_stops.size()):
+				var s_a: Dictionary = ordered_stops[i]
+				var s_b: Dictionary = ordered_stops[(i + 1) % ordered_stops.size()]
+				var seg := _bfs_road_path(city, Vector2i(int(s_a.x), int(s_a.y)), Vector2i(int(s_b.x), int(s_b.y)))
+				for pt in seg:
+					if route_path.is_empty() or route_path[route_path.size() - 1] != pt:
+						route_path.append(pt)
+			# Avoid stalling for a full segment when closing loop back onto start stop
+			if route_path.size() >= 2 and route_path[route_path.size() - 1] == route_path[0]:
+				route_path.pop_back()
+			if route_path.size() >= 2:
+				route_active = true
+				all_routes.append({"kind": kind, "path": route_path})
 
 		for s_tile in stops:
 			var sx: int = int(s_tile.x)
@@ -245,7 +288,8 @@ static func recompute_transit(city: Dictionary) -> Dictionary:
 					else:
 						best_pol_red[tkey] = maxf(float(best_pol_red.get(tkey, 0.0)), pol_red)
 						pol_targets[tkey] = nt
-					if nt.type == Constants.TILE_TYPE.RESIDENTIAL:
+					# Ticket fares require an active route (>=2 connected stops) and road-connected housing
+					if route_active and nt.type == Constants.TILE_TYPE.RESIDENTIAL and bool(nt.connected):
 						var rp: int = int(nt.population)
 						var prev: Dictionary = best_fare_by_tile.get(tkey, {"pop": 0, "fare": 0.0})
 						best_fare_by_tile[tkey] = {
@@ -253,27 +297,12 @@ static func recompute_transit(city: Dictionary) -> Dictionary:
 							"fare": maxf(float(prev.fare), fare),
 						}
 
-		# Connect stops sequentially along connected roads to build vehicle route
-		if stops.size() >= 2:
-			var route_path: Array = []
-			for i in range(stops.size()):
-				var s_a: Dictionary = stops[i]
-				var s_b: Dictionary = stops[(i + 1) % stops.size()]
-				var seg := _bfs_road_path(city, Vector2i(int(s_a.x), int(s_a.y)), Vector2i(int(s_b.x), int(s_b.y)))
-				for pt in seg:
-					if route_path.is_empty() or route_path[route_path.size() - 1] != pt:
-						route_path.append(pt)
-			# Avoid stalling for a full segment when closing loop back onto start stop
-			if route_path.size() >= 2 and route_path[route_path.size() - 1] == route_path[0]:
-				route_path.pop_back()
-			if route_path.size() >= 2:
-				all_routes.append({"kind": kind, "path": route_path})
-
-	# Count each covered residential tile once using its highest available transit fare
+	# Count each covered connected residential tile once (55% commuter ridership share)
 	for fk in best_fare_by_tile.keys():
 		var entry: Dictionary = best_fare_by_tile[fk]
-		riders += int(entry.pop)
-		ticket_rev_f += float(int(entry.pop)) * float(entry.fare)
+		var est_riders: float = float(int(entry.pop)) * 0.55
+		riders_f += est_riders
+		ticket_rev_f += est_riders * float(entry.fare)
 
 	# Apply strongest stop reduction once per covered tile (no multiplicative stacking)
 	for tk in best_traffic_red.keys():
@@ -288,7 +317,7 @@ static func recompute_transit(city: Dictionary) -> Dictionary:
 		"bus_stops": bus_stops.size(),
 		"tram_stops": tram_stops.size(),
 		"routes": all_routes.size(),
-		"riders": riders,
+		"riders": int(roundf(riders_f)),
 		"revenue": int(floor(ticket_rev_f + 0.5)),
 		"upkeep": upkeep,
 	}

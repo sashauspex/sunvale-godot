@@ -3928,7 +3928,7 @@ static func evaluate_drag_previews(city: Dictionary, preview_tiles: Array, tool_
 				cost_t = Transit.get_road_build_cost(td, req_t)
 		elif tool_id == "bus_stop" or tool_id == "tram_stop":
 			var sk: String = "bus" if tool_id == "bus_stop" else "tram"
-			if Transit.is_stop_unlocked(city, sk) and CityState.is_road_like(td) and bool(td.connected) and str(td.get("transit_stop", "")) != sk:
+			if Transit.is_stop_unlocked(city, sk) and CityState.is_road_like(td) and bool(td.connected) and str(td.get("transit_stop", "")).is_empty():
 				ok_geom = true
 				cost_t = int((Transit.STOP_META[sk] as Dictionary).cost)
 		else:

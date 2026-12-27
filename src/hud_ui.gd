@@ -18,6 +18,7 @@ signal event_choice_selected(choice_index: int)
 signal quality_changed(level: int)
 signal day_cycle_toggled(enabled: bool)
 signal sound_toggled(enabled: bool)
+signal inspector_close_requested
 
 const Constants = preload("res://src/constants.gd")
 const CityState = preload("res://src/city_state.gd")
@@ -75,6 +76,7 @@ var _event_log_label: Label
 var _insp_title: Label
 var _insp_coords: Label
 var _insp_body: Label
+var _insp_close_btn: Button
 
 # Bottom dock
 var _status_label: Label
@@ -107,11 +109,17 @@ var _vignette_rect: ColorRect
 var _modal_intro: Control
 var _insp_panel: PanelContainer
 var _goal_panel: PanelContainer
+var _top_panel: PanelContainer
+var _left_stack: VBoxContainer
+var _ov_panel: PanelContainer
 var _top_scroll: ScrollContainer
 var _ov_scroll: ScrollContainer
 var _dock_scroll: ScrollContainer
 var _modal_cards: Array = []
+var _compact_btns: Array = []
 var _is_compact_layout: bool = false
+var _is_landscape_phone: bool = false
+var _last_city: Dictionary = {}
 
 
 func _ready() -> void:
@@ -231,14 +239,12 @@ func _make_modal_backdrop(title_str: String, width_px: float = 460.0, show_close
 	card.custom_minimum_size = Vector2(width_px, 0.0)
 	card.add_theme_stylebox_override("panel", _panel_style(Color(0.12, 0.11, 0.12, 0.96), Color(0.88, 0.79, 0.64, 0.50), 10))
 	center.add_child(card)
-	_modal_cards.append({"card": card, "default_w": width_px})
-
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 10)
-	card.add_child(vbox)
+	var outer_v := VBoxContainer.new()
+	outer_v.add_theme_constant_override("separation", 8)
+	card.add_child(outer_v)
 
 	var head := HBoxContainer.new()
-	vbox.add_child(head)
+	outer_v.add_child(head)
 	var heading := _label(title_str, 16, TEXT_ACCENT)
 	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(heading)
@@ -260,6 +266,19 @@ func _make_modal_backdrop(title_str: String, width_px: float = 460.0, show_close
 						if backdrop == _modal_intro:
 							intro_dismissed.emit()
 		)
+
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	outer_v.add_child(scroll)
+
+	var vbox := VBoxContainer.new()
+	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox.add_theme_constant_override("separation", 10)
+	scroll.add_child(vbox)
+
+	_modal_cards.append({"backdrop": backdrop, "card": card, "scroll": scroll, "body": vbox, "default_w": width_px})
 
 	return {"backdrop": backdrop, "heading": heading, "body": vbox}
 
@@ -302,8 +321,9 @@ func set_vignette_visible(is_on: bool) -> void:
 		_vignette_rect.visible = is_on
 
 
-static func get_inspector_layout(compact: bool) -> Dictionary:
+static func get_inspector_layout(compact: bool, landscape_phone: bool = false) -> Dictionary:
 	if compact:
+		var bottom_off: float = -104.0 if landscape_phone else -174.0
 		return {
 			"anchor_left": 0.0,
 			"anchor_right": 1.0,
@@ -311,8 +331,8 @@ static func get_inspector_layout(compact: bool) -> Dictionary:
 			"anchor_bottom": 1.0,
 			"offset_left": 10.0,
 			"offset_right": -10.0,
-			"offset_top": -136.0,
-			"offset_bottom": -136.0,
+			"offset_top": bottom_off,
+			"offset_bottom": bottom_off,
 			"grow_vertical": Control.GROW_DIRECTION_BEGIN,
 			"min_width": 0.0,
 		}
@@ -323,11 +343,28 @@ static func get_inspector_layout(compact: bool) -> Dictionary:
 		"anchor_bottom": 0.0,
 		"offset_left": -266.0,
 		"offset_right": -10.0,
-		"offset_top": 86.0,
-		"offset_bottom": 86.0,
+		"offset_top": 94.0,
+		"offset_bottom": 94.0,
 		"grow_vertical": Control.GROW_DIRECTION_END,
 		"min_width": 256.0,
 	}
+
+
+func _fit_modal_scrolls() -> void:
+	var vp := get_viewport()
+	if vp == null:
+		return
+	var sz: Vector2 = vp.get_visible_rect().size
+	var max_h: float = maxf(120.0, sz.y - 110.0)
+	for mc in _modal_cards:
+		var card: PanelContainer = mc.card
+		var scroll: ScrollContainer = mc.scroll
+		var body: VBoxContainer = mc.body
+		if is_instance_valid(card):
+			card.custom_minimum_size.x = minf(float(mc.default_w), maxf(240.0, sz.x - 24.0))
+		if is_instance_valid(scroll) and is_instance_valid(body):
+			var content_h: float = body.get_combined_minimum_size().y + 6.0
+			scroll.custom_minimum_size.y = minf(maxf(80.0, content_h), max_h)
 
 
 func _apply_responsive_layout() -> void:
@@ -335,8 +372,9 @@ func _apply_responsive_layout() -> void:
 	if vp == null:
 		return
 	var sz: Vector2 = vp.get_visible_rect().size
-	_is_compact_layout = (sz.x < 860.0) or (sz.y > sz.x * 1.15)
-	var btn_h: float = 38.0 if _is_compact_layout else 0.0
+	_is_landscape_phone = (sz.x >= 500.0 and sz.y < 460.0)
+	_is_compact_layout = (sz.x < 860.0) or (sz.y > sz.x * 1.15) or _is_landscape_phone
+	var btn_h: float = 34.0 if _is_landscape_phone else (38.0 if _is_compact_layout else 0.0)
 
 	for b in _tool_buttons.values():
 		(b as Button).custom_minimum_size.y = btn_h
@@ -344,19 +382,31 @@ func _apply_responsive_layout() -> void:
 		(ob as Button).custom_minimum_size.y = btn_h
 	for sb in _speed_buttons.values():
 		(sb as Button).custom_minimum_size.y = btn_h
+	for cb in _compact_btns:
+		if is_instance_valid(cb):
+			(cb as Button).custom_minimum_size.y = btn_h
 
+	if _top_panel != null:
+		_top_panel.offset_bottom = 86.0 if _is_landscape_phone else (96.0 if _is_compact_layout else 88.0)
+	if _left_stack != null:
+		_left_stack.position = Vector2(10.0, 92.0 if _is_landscape_phone else (102.0 if _is_compact_layout else 94.0))
 	if _dock_scroll != null:
-		_dock_scroll.custom_minimum_size = Vector2(minf(sz.x - 42.0, 1120.0), 104.0 if _is_compact_layout else 74.0)
+		var dock_w: float = minf(sz.x - 42.0, 1236.0)
+		var dock_h: float = 76.0 if _is_landscape_phone else (104.0 if _is_compact_layout else 82.0)
+		_dock_scroll.custom_minimum_size = Vector2(dock_w, dock_h)
 	if _ov_scroll != null:
-		_ov_scroll.custom_minimum_size = Vector2(minf(sz.x - 42.0, 440.0), 46.0 if _is_compact_layout else 34.0)
+		var ov_w: float = minf(sz.x - 42.0, 340.0 if _is_compact_layout else 520.0)
+		var ov_h: float = 46.0 if _is_landscape_phone else (54.0 if _is_compact_layout else 36.0)
+		_ov_scroll.custom_minimum_size = Vector2(ov_w, ov_h)
 	if _goal_panel != null:
 		_goal_panel.custom_minimum_size = Vector2(minf(sz.x - 20.0, 236.0) if _is_compact_layout else 256.0, 0.0)
+		_goal_panel.visible = not _is_landscape_phone
 	if _event_log_label != null:
 		_event_log_label.visible = not _is_compact_layout
 	if _tool_hint != null:
 		_tool_hint.visible = not _is_compact_layout
 	if _insp_panel != null:
-		var lay := get_inspector_layout(_is_compact_layout)
+		var lay := get_inspector_layout(_is_compact_layout, _is_landscape_phone)
 		_insp_panel.anchor_left = float(lay.anchor_left)
 		_insp_panel.anchor_right = float(lay.anchor_right)
 		_insp_panel.anchor_top = float(lay.anchor_top)
@@ -368,28 +418,25 @@ func _apply_responsive_layout() -> void:
 		_insp_panel.grow_vertical = int(lay.grow_vertical)
 		_insp_panel.custom_minimum_size = Vector2(float(lay.min_width), 0.0)
 
-	for mc in _modal_cards:
-		var card: PanelContainer = mc.card
-		if is_instance_valid(card):
-			card.custom_minimum_size.x = minf(float(mc.default_w), maxf(240.0, sz.x - 24.0))
+	_fit_modal_scrolls()
 
 
 func _build_top_bar() -> void:
-	var bar_panel := PanelContainer.new()
-	bar_panel.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	bar_panel.offset_left = 10.0
-	bar_panel.offset_top = 8.0
-	bar_panel.offset_right = -10.0
-	bar_panel.offset_bottom = 80.0
-	bar_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	bar_panel.add_theme_stylebox_override("panel", _panel_style())
-	_root.add_child(bar_panel)
+	_top_panel = PanelContainer.new()
+	_top_panel.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_top_panel.offset_left = 10.0
+	_top_panel.offset_top = 8.0
+	_top_panel.offset_right = -10.0
+	_top_panel.offset_bottom = 88.0
+	_top_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_top_panel.add_theme_stylebox_override("panel", _panel_style())
+	_root.add_child(_top_panel)
 
 	_top_scroll = ScrollContainer.new()
 	_top_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	_top_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_top_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bar_panel.add_child(_top_scroll)
+	_top_panel.add_child(_top_scroll)
 
 	var hbox := HBoxContainer.new()
 	hbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -449,14 +496,17 @@ func _build_top_bar() -> void:
 	var btn_step := _btn("+1 мес", 11, false, "Шаг на 1 месяц [M]")
 	btn_step.pressed.connect(func() -> void: step_month_requested.emit())
 	spd_box.add_child(btn_step)
+	_compact_btns.append(btn_step)
 
 	var btn_budget := _btn("Бюджет", 11, false, "Налоги и бюджет")
 	btn_budget.pressed.connect(func() -> void: open_modal(_modal_budget))
 	hbox.add_child(btn_budget)
+	_compact_btns.append(btn_budget)
 
 	var btn_city := _btn("Город", 11, false, "Сохранить, загрузить, новая карта")
 	btn_city.pressed.connect(func() -> void: open_modal(_modal_save))
 	hbox.add_child(btn_city)
+	_compact_btns.append(btn_city)
 
 	_btn_sound = _btn("Звук", 11, true, "Включить или выключить звук и эмбиент")
 	_btn_sound.button_pressed = true
@@ -465,27 +515,30 @@ func _build_top_bar() -> void:
 		sound_toggled.emit(on)
 	)
 	hbox.add_child(_btn_sound)
+	_compact_btns.append(_btn_sound)
 
 	var btn_help := _btn("?", 12, false, "Руководство мэра")
 	btn_help.pressed.connect(func() -> void: open_modal(_modal_help))
 	hbox.add_child(btn_help)
+	_compact_btns.append(btn_help)
 
 
 func _build_left_stack() -> void:
-	var stack := VBoxContainer.new()
-	stack.position = Vector2(10.0, 86.0)
-	stack.add_theme_constant_override("separation", 6)
-	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(stack)
+	_left_stack = VBoxContainer.new()
+	_left_stack.position = Vector2(10.0, 94.0)
+	_left_stack.add_theme_constant_override("separation", 6)
+	_left_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_left_stack)
 
 	# 3D overlays panel
-	var ov_panel := PanelContainer.new()
-	ov_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	ov_panel.add_theme_stylebox_override("panel", _panel_style())
-	stack.add_child(ov_panel)
+	_ov_panel = PanelContainer.new()
+	_ov_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_ov_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_ov_panel.add_theme_stylebox_override("panel", _panel_style())
+	_left_stack.add_child(_ov_panel)
 	var ov_v := VBoxContainer.new()
 	ov_v.add_theme_constant_override("separation", 4)
-	ov_panel.add_child(ov_v)
+	_ov_panel.add_child(ov_v)
 	_ov_scroll = ScrollContainer.new()
 	_ov_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	_ov_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -502,36 +555,43 @@ func _build_left_stack() -> void:
 		ov_row.add_child(b)
 		_overlay_buttons[oid] = b
 	_overlay_legend = _label("", 10, TEXT_MUTED)
+	_overlay_legend.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_overlay_legend.visible = false
 	ov_v.add_child(_overlay_legend)
 
 	# Camera controls
 	var cam_panel := PanelContainer.new()
+	cam_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	cam_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	cam_panel.add_theme_stylebox_override("panel", _panel_style())
-	stack.add_child(cam_panel)
+	_left_stack.add_child(cam_panel)
 	var cam_row := HBoxContainer.new()
 	cam_row.add_theme_constant_override("separation", 4)
 	cam_panel.add_child(cam_row)
 	var b_focus := _btn("К городу [F]", 11)
 	b_focus.pressed.connect(func() -> void: focus_city_requested.emit())
 	cam_row.add_child(b_focus)
+	_compact_btns.append(b_focus)
 	var b_fit := _btn("Вся карта [G]", 11)
 	b_fit.pressed.connect(func() -> void: fit_map_requested.emit())
 	cam_row.add_child(b_fit)
+	_compact_btns.append(b_fit)
 	var b_zin := _btn("+", 11, false, "Приблизить")
 	b_zin.pressed.connect(func() -> void: zoom_requested.emit(0.84))
 	cam_row.add_child(b_zin)
+	_compact_btns.append(b_zin)
 	var b_zout := _btn("−", 11, false, "Отдалить")
 	b_zout.pressed.connect(func() -> void: zoom_requested.emit(1.18))
 	cam_row.add_child(b_zout)
+	_compact_btns.append(b_zout)
 
 	# Goal / Mayor's mandate card
 	_goal_panel = PanelContainer.new()
+	_goal_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_goal_panel.custom_minimum_size = Vector2(256.0, 0.0)
 	_goal_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	_goal_panel.add_theme_stylebox_override("panel", _panel_style())
-	stack.add_child(_goal_panel)
+	_left_stack.add_child(_goal_panel)
 	var gv := VBoxContainer.new()
 	gv.add_theme_constant_override("separation", 4)
 	_goal_panel.add_child(gv)
@@ -570,7 +630,7 @@ func _build_inspector() -> void:
 	_insp_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	_insp_panel.offset_left = -266.0
 	_insp_panel.offset_right = -10.0
-	_insp_panel.offset_top = 86.0
+	_insp_panel.offset_top = 94.0
 	_insp_panel.custom_minimum_size = Vector2(256.0, 0.0)
 	_insp_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	_insp_panel.add_theme_stylebox_override("panel", _panel_style())
@@ -581,12 +641,16 @@ func _build_inspector() -> void:
 	_insp_panel.add_child(v)
 
 	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 6)
 	v.add_child(head)
 	_insp_title = _label("Выберите клетку", 13, TEXT_ACCENT)
 	_insp_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(_insp_title)
 	_insp_coords = _label("—", 11, TEXT_MUTED)
 	head.add_child(_insp_coords)
+	_insp_close_btn = _btn("×", 11, false, "Закрыть инспектор")
+	_insp_close_btn.pressed.connect(func() -> void: inspector_close_requested.emit())
+	head.add_child(_insp_close_btn)
 
 	_insp_body = _label("Наведите или кликните клетку инструментом «Осмотр».", 11, TEXT_MAIN)
 	_insp_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -598,7 +662,7 @@ func _build_bottom_dock() -> void:
 	bottom_v.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	bottom_v.offset_left = 10.0
 	bottom_v.offset_right = -10.0
-	bottom_v.offset_top = -156.0
+	bottom_v.offset_top = -172.0
 	bottom_v.offset_bottom = -8.0
 	bottom_v.alignment = BoxContainer.ALIGNMENT_END
 	bottom_v.add_theme_constant_override("separation", 5)
@@ -607,6 +671,7 @@ func _build_bottom_dock() -> void:
 
 	_status_label = _label("", 13, TEXT_ACCENT)
 	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status_label.visible = false
 	bottom_v.add_child(_status_label)
 
@@ -815,7 +880,7 @@ func _build_modals() -> void:
 		+ "6. Счастье, смог, трафик: держите заводы подальше от жилья или прикрывайте парками. Слои: T / H / P / V / B.\n"
 		+ "7. Казна и долг: при уходе в минус начисляются проценты (2%/мес), падает счастье и останавливается рост зон.\n"
 		+ "8. Настройки: «Город» — сохранения, цикл дня/заката и качество графики; кнопка «Звук / Тихо» — звук и эмбиент.\n\n"
-		+ "Клавиши (работают в RU/EN раскладке): 1–9/X инструменты · Пробел пауза · M +1 мес · T/H/P/V/B слои · F к городу · G вся карта · ПКМ орбита · WASD/СКМ панорама · Q/E поворот · Колесо зум."
+		+ "Клавиши (работают в RU/EN раскладке): 1–9/X инструменты · Esc закрыть/осмотр · Пробел пауза · M +1 мес · T/H/P/V/B слои · F к городу · G вся карта · +/− зум · ПКМ орбита · WASD/СКМ/Shift+ЛКМ панорама · Q/E поворот · Ctrl+Shift+N новая карта."
 	)
 	var hl := _label(help_text, 12, TEXT_MAIN)
 	hl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -870,6 +935,9 @@ func open_modal(target: Control) -> void:
 		if m != null and m != target and m.visible:
 			m.visible = false
 	target.visible = true
+	if target == _modal_budget and not _last_city.is_empty():
+		_refresh_budget_modal(_last_city)
+	_fit_modal_scrolls()
 
 
 func show_story_intro() -> void:
@@ -1067,7 +1135,7 @@ func _update_inspector(city: Dictionary, state: Dictionary) -> void:
 		if bool(t.get("outside_connection", false)):
 			lines.append("Внешнее соединение (нельзя снести)")
 		lines.append("Связь с миром: %s" % ("Да" if bool(t.connected) else "НЕТ (тупик)"))
-		lines.append("Загрузка: %d / %d (%d%%)" % [int(t.traffic), cap_r, pct])
+		lines.append("Загрузка: %d / %d (%d%%)%s" % [int(t.traffic), cap_r, pct, " (ПРОБКА)" if pct >= 85 else ""])
 		lines.append("Содержание: $%d/мес" % Transit.get_road_upkeep(t))
 		var upg_hint := format_road_upgrade_hint(t)
 		if not upg_hint.is_empty():
@@ -1112,9 +1180,59 @@ func _update_inspector(city: Dictionary, state: Dictionary) -> void:
 	_insp_body.text = "\n".join(lines)
 
 
+func refresh_inspector(city: Dictionary, state: Dictionary) -> void:
+	if _insp_panel == null:
+		return
+	_last_city = city
+	_update_inspector(city, state)
+
+
+func _refresh_budget_modal(city: Dictionary) -> void:
+	if _tax_slider == null:
+		return
+	var budget: Dictionary = city.budget
+	var net: int = int(budget.net_income)
+	var mods_txt := format_modifiers_text(city)
+	_tax_slider.set_value_no_signal(float(int(city.tax_rate)))
+	_tax_val_label.text = "%d%%" % int(city.tax_rate)
+	var tr_rev_v: int = int(budget.get("transit_revenue", 0))
+	var tr_upk_v: int = int(budget.get("transit_upkeep", 0))
+	var tr_net_v: int = tr_rev_v - tr_upk_v
+	(_bud_labels["res"] as Label).text = "$%d" % int(budget.residential_tax)
+	(_bud_labels["com"] as Label).text = "$%d" % int(budget.commercial_tax)
+	(_bud_labels["ind"] as Label).text = "$%d" % int(budget.industrial_tax)
+	(_bud_labels["tr_rev"] as Label).text = "$%d" % tr_rev_v
+	(_bud_labels["rev"] as Label).text = "$%d" % int(budget.total_revenue)
+	(_bud_labels["road"] as Label).text = "$%d" % int(budget.road_upkeep)
+	(_bud_labels["park"] as Label).text = "$%d" % int(budget.park_upkeep)
+	(_bud_labels["srv"] as Label).text = "$%d" % int(budget.service_upkeep)
+	(_bud_labels["tr_upk"] as Label).text = "$%d" % tr_upk_v
+	var tnl: Label = _bud_labels["tr_net"]
+	tnl.text = "%s$%d/мес" % ["+" if tr_net_v >= 0 else "", tr_net_v]
+	tnl.add_theme_color_override("font_color", TEXT_POS if tr_net_v > 0 else (TEXT_NEG if tr_net_v < 0 else TEXT_MUTED))
+	(_bud_labels["debt"] as Label).text = "$%d" % int(budget.debt_interest)
+	(_bud_labels["upkeep"] as Label).text = "$%d" % int(budget.total_upkeep)
+	var nl: Label = _bud_labels["net"]
+	nl.text = "%s$%d/мес" % ["+" if net >= 0 else "", net]
+	nl.add_theme_color_override("font_color", TEXT_POS if net >= 0 else TEXT_NEG)
+	if _bud_mods_label != null:
+		_bud_mods_label.text = mods_txt
+		_bud_mods_label.visible = not mods_txt.is_empty()
+	if _history_chart != null:
+		var hist: Array = city.get("history", [])
+		_history_chart.set_history(hist)
+		if _hist_caption_label != null:
+			if hist.size() >= 2:
+				var last_h: Dictionary = hist[hist.size() - 1]
+				_hist_caption_label.text = "Насел. %d (зел.) · $%d (зол.) · %d%% (терр.)" % [int(last_h.get("population", 0)), int(last_h.get("funds", 0)), int(last_h.get("happiness", 70))]
+			else:
+				_hist_caption_label.text = "Накопится со 2-го месяца"
+
+
 func refresh(city: Dictionary, state: Dictionary) -> void:
 	if _cal_label == null:
 		return
+	_last_city = city
 	var metrics: Dictionary = city.metrics
 	var budget: Dictionary = city.budget
 	var demand: Dictionary = city.demand
@@ -1185,15 +1303,16 @@ func refresh(city: Dictionary, state: Dictionary) -> void:
 
 	# Goal progress, story chapter & recent log
 	var goal := Sim.get_goal_progress(city)
-	_goal_title.text = str(goal.current_title)
 	var story_step := Story.get_active_step_text(city)
 	if goal.next != null:
 		var nx: Dictionary = goal.next
 		var ch_title := Story.get_chapter_title(str(nx.id), str(nx.title))
+		_goal_title.text = ch_title
 		_goal_next.text = "→ %s" % str(nx.title)
-		var base_note := "%s · цель %d (сейчас %d), грант $%d" % [ch_title, int(nx.population), int(goal.population), int(nx.grant)]
+		var base_note := "Цель: %d жит. (сейчас %d), грант $%d" % [int(nx.population), int(goal.population), int(nx.grant)]
 		_goal_note.text = (story_step + "\n" + base_note) if not story_step.is_empty() else base_note
 	else:
+		_goal_title.text = str(goal.current_title)
 		_goal_next.text = "максимум"
 		_goal_note.text = "Все главы истории пройдены!"
 	_goal_bar.value = float(goal.progress) * 100.0
@@ -1206,7 +1325,8 @@ func refresh(city: Dictionary, state: Dictionary) -> void:
 	var elog: Array = city.get("event_log", [])
 	var log_lines: Array = []
 	for i in range(elog.size() - 1, maxi(-1, elog.size() - 4), -1):
-		log_lines.append("• " + str((elog[i] as Dictionary).get("text", "")))
+		if elog[i] is Dictionary:
+			log_lines.append("• " + str((elog[i] as Dictionary).get("text", "")))
 	_event_log_label.text = "\n".join(log_lines)
 
 	# Tools
@@ -1238,11 +1358,15 @@ func refresh(city: Dictionary, state: Dictionary) -> void:
 
 	# Status toast or live drag-build cost preview
 	var smsg: String = str(state.status_msg)
+	var s_err: bool = bool(state.get("status_is_error", false))
+	var toast_col: Color = TEXT_NEG if s_err else TEXT_ACCENT
 	var prev_arr: Array = state.get("preview_tiles", [])
 	if bool(state.get("is_painting", false)) and not prev_arr.is_empty():
 		var est := Sim.compute_drag_cost(city, prev_arr, cur_tool)
 		var vcnt: int = int(est.valid_count)
 		var ecost: int = int(est.cost)
+		var acnt: int = int(est.get("affordable_count", vcnt if bool(est.affordable) else 0))
+		var acost: int = int(est.get("affordable_cost", ecost if bool(est.affordable) else 0))
 		if vcnt > 0:
 			var t_name: String = str(tmeta.get("label", cur_tool))
 			if cur_tool == "avenue":
@@ -1256,6 +1380,9 @@ func refresh(city: Dictionary, state: Dictionary) -> void:
 			if bool(est.affordable):
 				_status_label.text = "%s: %d кл. · $%d (остаток $%d)" % [t_name, vcnt, ecost, int(city.funds) - ecost]
 				_status_label.add_theme_color_override("font_color", TEXT_ACCENT)
+			elif acnt > 0:
+				_status_label.text = "Хватает на %d из %d кл. ($%d из $%d; в казне $%d)" % [acnt, vcnt, acost, ecost, int(city.funds)]
+				_status_label.add_theme_color_override("font_color", TEXT_WARN)
 			else:
 				_status_label.text = "Не хватает средств: $%d для %d кл. (в казне $%d)" % [ecost, vcnt, int(city.funds)]
 				_status_label.add_theme_color_override("font_color", TEXT_NEG)
@@ -1266,49 +1393,16 @@ func refresh(city: Dictionary, state: Dictionary) -> void:
 			_status_label.visible = true
 		else:
 			_status_label.text = smsg
-			_status_label.add_theme_color_override("font_color", TEXT_ACCENT)
+			_status_label.add_theme_color_override("font_color", toast_col)
 			_status_label.visible = not smsg.is_empty()
 	else:
 		_status_label.text = smsg
-		_status_label.add_theme_color_override("font_color", TEXT_ACCENT)
+		_status_label.add_theme_color_override("font_color", toast_col)
 		_status_label.visible = not smsg.is_empty()
 
-	# Budget modal values
-	if _tax_slider != null:
-		_tax_slider.set_value_no_signal(float(int(city.tax_rate)))
-		_tax_val_label.text = "%d%%" % int(city.tax_rate)
-		var tr_rev_v: int = int(budget.get("transit_revenue", 0))
-		var tr_upk_v: int = int(budget.get("transit_upkeep", 0))
-		var tr_net_v: int = tr_rev_v - tr_upk_v
-		(_bud_labels["res"] as Label).text = "$%d" % int(budget.residential_tax)
-		(_bud_labels["com"] as Label).text = "$%d" % int(budget.commercial_tax)
-		(_bud_labels["ind"] as Label).text = "$%d" % int(budget.industrial_tax)
-		(_bud_labels["tr_rev"] as Label).text = "$%d" % tr_rev_v
-		(_bud_labels["rev"] as Label).text = "$%d" % int(budget.total_revenue)
-		(_bud_labels["road"] as Label).text = "$%d" % int(budget.road_upkeep)
-		(_bud_labels["park"] as Label).text = "$%d" % int(budget.park_upkeep)
-		(_bud_labels["srv"] as Label).text = "$%d" % maxi(0, int(budget.service_upkeep) - tr_upk_v)
-		(_bud_labels["tr_upk"] as Label).text = "$%d" % tr_upk_v
-		var tnl: Label = _bud_labels["tr_net"]
-		tnl.text = "%s$%d/мес" % ["+" if tr_net_v >= 0 else "", tr_net_v]
-		tnl.add_theme_color_override("font_color", TEXT_POS if tr_net_v > 0 else (TEXT_NEG if tr_net_v < 0 else TEXT_MUTED))
-		(_bud_labels["debt"] as Label).text = "$%d" % int(budget.debt_interest)
-		(_bud_labels["upkeep"] as Label).text = "$%d" % int(budget.total_upkeep)
-		var nl: Label = _bud_labels["net"]
-		nl.text = "%s$%d/мес" % ["+" if net >= 0 else "", net]
-		nl.add_theme_color_override("font_color", TEXT_POS if net >= 0 else TEXT_NEG)
-		if _bud_mods_label != null:
-			_bud_mods_label.text = mods_txt
-			_bud_mods_label.visible = not mods_txt.is_empty()
-		if _history_chart != null:
-			var hist: Array = city.get("history", [])
-			_history_chart.set_history(hist)
-			if _hist_caption_label != null:
-				if hist.size() >= 2:
-					var last_h: Dictionary = hist[hist.size() - 1]
-					_hist_caption_label.text = "Насел. %d (зел.) · $%d (зол.) · %d%% (терр.)" % [int(last_h.get("population", 0)), int(last_h.get("funds", 0)), int(last_h.get("happiness", 70))]
-				else:
-					_hist_caption_label.text = "Накопится со 2-го месяца"
+	# Only refresh budget labels and HistoryChart when the Budget modal is visible
+	if _modal_budget != null and _modal_budget.visible:
+		_refresh_budget_modal(city)
 
 	_update_inspector(city, state)
 	_sync_event_modal(city)
@@ -1333,8 +1427,13 @@ func _sync_event_modal(city: Dictionary) -> void:
 	for i in range(choices.size()):
 		var ch: Dictionary = choices[i]
 		var idx: int = i
-		var cb := _btn(str(ch.label), 12)
+		var causes_debt: bool = (int(city.funds) + int(ch.funds) < 0)
+		var lbl_txt: String = str(ch.label) + (" [ДОЛГ!]" if causes_debt else "")
+		var cb := _btn(lbl_txt, 12)
+		if causes_debt:
+			cb.add_theme_color_override("font_color", TEXT_WARN)
 		cb.pressed.connect(func() -> void: event_choice_selected.emit(idx))
 		_event_choices_box.add_child(cb)
 	close_all_modals()
 	_modal_event.visible = true
+	_fit_modal_scrolls()
