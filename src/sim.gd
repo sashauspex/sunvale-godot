@@ -7,6 +7,29 @@ const Transit = preload("res://src/transit.gd")
 
 const DIRS := CityState.DIRS
 const MONTH_NAMES := ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"]
+const VALID_TRANSIT_STOPS := ["", "bus", "tram"]
+
+static var last_load_was_corrupt: bool = false
+
+
+static func _safe_int(val: Variant, fallback: int) -> int:
+	if val == null:
+		return fallback
+	if val is int or val is float or val is bool:
+		return int(val)
+	if val is String:
+		var s: String = (val as String).strip_edges()
+		if s.is_valid_int():
+			return s.to_int()
+		if s.is_valid_float():
+			return int(s.to_float())
+	return fallback
+
+
+static func _safe_str(val: Variant, fallback: String) -> String:
+	if val == null:
+		return fallback
+	return str(val)
 
 const CITY_EVENTS := [
 	{
@@ -332,21 +355,31 @@ static func recompute_simulation_fields(city: Dictionary) -> void:
 	# A road network counts as connected ONLY if it reaches the map edge
 	# outside connection; zones/services gain access only via connected roads.
 	var oc: Variant = city.get("outside_connection", null)
-	if oc != null:
-		var q: Array = [Vector2i(int(oc.x), int(oc.y))]
-		var seen := {}
-		while not q.is_empty():
-			var cur: Vector2i = q.pop_back()
-			var key := "%d,%d" % [cur.x, cur.y]
-			if seen.has(key):
-				continue
-			seen[key] = true
-			var ct: Variant = CityState.get_tile(city, cur.x, cur.y)
-			if not CityState.is_road_like(ct):
-				continue
-			ct.connected = true
-			for d in DIRS:
-				q.append(Vector2i(cur.x + d.x, cur.y + d.y))
+	if oc is Dictionary:
+		var ox: int = int(oc.get("x", -1))
+		var oy: int = int(oc.get("y", -1))
+		if CityState.in_bounds(city, ox, oy):
+			var seen := PackedByteArray()
+			seen.resize(w * h)
+			seen.fill(0)
+			var q: Array[Vector2i] = [Vector2i(ox, oy)]
+			seen[oy * w + ox] = 1
+			var head: int = 0
+			while head < q.size():
+				var cur: Vector2i = q[head]
+				head += 1
+				var ct: Dictionary = grid[cur.y][cur.x]
+				if not CityState.is_road_like(ct):
+					continue
+				ct.connected = true
+				for d in DIRS:
+					var nx: int = cur.x + d.x
+					var ny: int = cur.y + d.y
+					if nx >= 0 and nx < w and ny >= 0 and ny < h:
+						var nidx: int = ny * w + nx
+						if seen[nidx] == 0:
+							seen[nidx] = 1
+							q.append(Vector2i(nx, ny))
 
 	for y in range(h):
 		for x in range(w):
@@ -822,14 +855,18 @@ static func step_simulation(city: Dictionary, rng_fn: Callable = Callable()) -> 
 	# Tick down temporary modifiers
 	var next_mods: Array = []
 	for m in city.get("modifiers", []):
+		if not (m is Dictionary):
+			continue
 		var left: int = int(m.get("months_left", m.get("monthsLeft", 0))) - 1
 		if left > 0:
 			m["months_left"] = left
+			m.erase("monthsLeft")
 			next_mods.append(m)
 	city.modifiers = next_mods
 
 	# Milestones: population thresholds pay a state grant once
 	recompute_simulation_fields(city)
+	var prev_in_debt: bool = int(city.funds) < 0
 	var completed: Array = city.get("completed_milestones", [])
 	var event_log: Array = city.get("event_log", [])
 	for ms in Constants.MILESTONES:
@@ -855,8 +892,9 @@ static func step_simulation(city: Dictionary, rng_fn: Callable = Callable()) -> 
 	):
 		city.pending_event = pick_event(city)
 
-	# Recompute after growth, budget, and milestones
-	recompute_simulation_fields(city)
+	# Recompute only if milestone grant changed debt sign (otherwise metrics/budget are already fresh)
+	if prev_in_debt != (int(city.funds) < 0):
+		recompute_simulation_fields(city)
 
 	var history: Array = city.get("history", [])
 	history.append({
@@ -1004,6 +1042,13 @@ static func serialize_city(city: Dictionary) -> String:
 	return JSON.stringify(payload)
 
 
+static func _pick_raw_key(raw: Dictionary, snake_key: String, camel_key: String) -> Variant:
+	var v: Variant = raw.get(snake_key, null)
+	if v == null and not camel_key.is_empty():
+		v = raw.get(camel_key, null)
+	return v
+
+
 static func deserialize_city(json_str: String) -> Dictionary:
 	var parsed: Variant = JSON.parse_string(json_str)
 	if parsed == null or not (parsed is Dictionary):
@@ -1011,52 +1056,90 @@ static func deserialize_city(json_str: String) -> Dictionary:
 	var raw: Dictionary = parsed
 	if not raw.has("grid") or not (raw.grid is Array):
 		return {}
-	var w: int = int(raw.get("width", 0))
-	var h: int = int(raw.get("height", 0))
-	if w <= 0 or h <= 0:
+	var w: int = _safe_int(raw.get("width", 0), 0)
+	var h: int = _safe_int(raw.get("height", 0), 0)
+	if w < 4 or w > 128 or h < 4 or h > 128:
 		return {}
 
+	var valid_terrains: Array = Constants.TERRAIN.values()
+	var valid_types: Array = Constants.TILE_TYPE.values()
+
 	var city: Dictionary = CityState.create_city(
-		int(raw.get("seed", 2026)),
+		_safe_int(raw.get("seed", 2026), 2026),
 		w,
 		h,
 		false,
-		str(raw.get("name", "Sunvale"))
+		_safe_str(raw.get("name", "Sunvale"), "Sunvale")
 	)
-	city.tick = int(raw.get("tick", 0))
-	city.funds = int(raw.get("funds", Constants.INITIAL_FUNDS))
-	var tax_raw: Variant = raw.get("tax_rate", raw.get("taxRate", Constants.DEFAULT_TAX_RATE))
-	city.tax_rate = clampi(int(tax_raw), 3, 18)
+	city.tick = maxi(0, _safe_int(raw.get("tick", 0), 0))
+	city.funds = _safe_int(raw.get("funds", Constants.INITIAL_FUNDS), Constants.INITIAL_FUNDS)
+	var tax_raw: Variant = _pick_raw_key(raw, "tax_rate", "taxRate")
+	city.tax_rate = clampi(_safe_int(tax_raw, int(Constants.DEFAULT_TAX_RATE)), 3, 18)
 
+	var hist_out: Array = []
 	var hist_raw: Variant = raw.get("history", [])
-	city.history = (hist_raw as Array).slice(maxi(0, (hist_raw as Array).size() - 36)) if hist_raw is Array else []
+	if hist_raw is Array:
+		for item in (hist_raw as Array):
+			if item is Dictionary:
+				hist_out.append(item)
+	city.history = hist_out.slice(maxi(0, hist_out.size() - 36))
 
-	var ms_raw: Variant = raw.get("completed_milestones", raw.get("completedMilestones", []))
-	city.completed_milestones = ms_raw if ms_raw is Array else []
+	var ms_out: Array = []
+	var ms_raw: Variant = _pick_raw_key(raw, "completed_milestones", "completedMilestones")
+	if ms_raw is Array:
+		for ms_item in (ms_raw as Array):
+			if ms_item is String and not (ms_item as String).is_empty():
+				ms_out.append(ms_item)
+	city.completed_milestones = ms_out
 
-	city.pending_event = raw.get("pending_event", raw.get("pendingEvent", null))
-	city.next_event_tick = int(raw.get("next_event_tick", raw.get("nextEventTick", 6)))
-	city.event_count = int(raw.get("event_count", raw.get("eventCount", 0)))
+	var pe_raw: Variant = _pick_raw_key(raw, "pending_event", "pendingEvent")
+	city.pending_event = pe_raw if (pe_raw is Dictionary and (pe_raw as Dictionary).has("id")) else null
+	city.next_event_tick = maxi(0, _safe_int(_pick_raw_key(raw, "next_event_tick", "nextEventTick"), 6))
+	city.event_count = maxi(0, _safe_int(_pick_raw_key(raw, "event_count", "eventCount"), 0))
 
+	var mod_out: Array = []
 	var mod_raw: Variant = raw.get("modifiers", [])
-	city.modifiers = mod_raw if mod_raw is Array else []
+	if mod_raw is Array:
+		for m_item in (mod_raw as Array):
+			if m_item is Dictionary:
+				mod_out.append(m_item)
+	city.modifiers = mod_out
 
-	var log_raw: Variant = raw.get("event_log", raw.get("eventLog", []))
-	city.event_log = (log_raw as Array).slice(maxi(0, (log_raw as Array).size() - 12)) if log_raw is Array else []
+	var log_out: Array = []
+	var log_raw: Variant = _pick_raw_key(raw, "event_log", "eventLog")
+	if log_raw is Array:
+		for l_item in (log_raw as Array):
+			if l_item is Dictionary:
+				log_out.append(l_item)
+	city.event_log = log_out.slice(maxi(0, log_out.size() - 12))
 
 	var story_raw: Variant = raw.get("story", null)
 	if story_raw is Dictionary:
-		city["story"] = story_raw
-
-	var oc_raw: Variant = raw.get("outside_connection", raw.get("outsideConnection", null))
-	if oc_raw is Dictionary:
-		city.outside_connection = {
-			"x": int(oc_raw.get("x", 0)),
-			"y": int(oc_raw.get("y", int(floor(float(h) * 0.5)))),
-			"dir": str(oc_raw.get("dir", "west")),
+		var sd: Dictionary = story_raw
+		var steps_done: Array = []
+		if sd.get("steps_done", null) is Array:
+			for st_it in (sd.steps_done as Array):
+				if st_it is String:
+					steps_done.append(st_it)
+		var st_active: Variant = sd.get("active", false)
+		var st_intro: Variant = sd.get("intro_seen", false)
+		city["story"] = {
+			"active": bool(st_active) if (st_active is bool or st_active is int or st_active is float) else false,
+			"intro_seen": bool(st_intro) if (st_intro is bool or st_intro is int or st_intro is float) else false,
+			"steps_done": steps_done,
+			"families_arrived": maxi(0, _safe_int(sd.get("families_arrived", 0), 0)),
 		}
-	else:
-		city.outside_connection = null
+
+	var oc_candidate: Variant = null
+	var oc_raw: Variant = _pick_raw_key(raw, "outside_connection", "outsideConnection")
+	if oc_raw is Dictionary:
+		var ocd: Dictionary = oc_raw
+		oc_candidate = {
+			"x": _safe_int(ocd.get("x", 0), 0),
+			"y": _safe_int(ocd.get("y", int(floor(float(h) * 0.5))), int(floor(float(h) * 0.5))),
+			"dir": _safe_str(ocd.get("dir", "west"), "west"),
+		}
+	city.outside_connection = null
 
 	var raw_grid: Array = raw.grid
 	for y in range(h):
@@ -1068,39 +1151,90 @@ static func deserialize_city(json_str: String) -> Dictionary:
 				continue
 			var src: Dictionary = raw_row[x]
 			var dst: Dictionary = city.grid[y][x]
-			dst.terrain = str(src.get("terrain", Constants.TERRAIN.GRASS))
-			dst.variant = int(src.get("variant", 0))
-			dst.type = str(src.get("type", Constants.TILE_TYPE.EMPTY))
-			dst.level = clampi(int(src.get("level", 0)), 0, 3)
-			dst.growth = clampi(int(src.get("growth", 0)), 0, 100)
-			dst.outside_connection = bool(src.get("outside_connection", false))
-			dst["road_tier"] = clampi(int(src.get("road_tier", 0)), 0, 2)
-			dst["transit_stop"] = str(src.get("transit_stop", ""))
-			if bool(dst.outside_connection) and city.outside_connection == null:
-				city.outside_connection = {"x": x, "y": y, "dir": "west"}
+			var terr_s: String = _safe_str(src.get("terrain", Constants.TERRAIN.GRASS), Constants.TERRAIN.GRASS)
+			dst.terrain = terr_s if valid_terrains.has(terr_s) else Constants.TERRAIN.GRASS
+			dst.variant = _safe_int(src.get("variant", 0), 0)
+			var type_s: String = _safe_str(src.get("type", Constants.TILE_TYPE.EMPTY), Constants.TILE_TYPE.EMPTY)
+			dst.type = type_s if valid_types.has(type_s) else Constants.TILE_TYPE.EMPTY
+			dst.level = clampi(_safe_int(src.get("level", 0), 0), 0, 3)
+			dst.growth = clampi(_safe_int(src.get("growth", 0), 0), 0, 100)
+			var flagged_raw: Variant = _pick_raw_key(src, "outside_connection", "outsideConnection")
+			var flagged_oc: bool = bool(flagged_raw) if (flagged_raw is bool or flagged_raw is int or flagged_raw is float) else false
+			dst.outside_connection = false
+			dst["road_tier"] = clampi(_safe_int(_pick_raw_key(src, "road_tier", "roadTier"), 0), 0, 2)
+			var ts_s: String = _safe_str(_pick_raw_key(src, "transit_stop", "transitStop"), "")
+			dst["transit_stop"] = ts_s if VALID_TRANSIT_STOPS.has(ts_s) else ""
+			if flagged_oc and CityState.is_road_like(dst) and oc_candidate == null:
+				oc_candidate = {"x": x, "y": y, "dir": "west"}
 			CityState.update_tile_capacity(dst)
 
-	# Legacy save compatibility: ensure edge tile marked if outside_connection present
-	var oc_final: Variant = city.get("outside_connection", null)
-	if oc_final is Dictionary:
-		var edge_t: Variant = CityState.get_tile(city, int(oc_final.x), int(oc_final.y))
-		if edge_t != null:
-			edge_t.outside_connection = true
+	# Stamp outside_connection only onto an in-bounds road-like tile
+	if oc_candidate is Dictionary:
+		var cx: int = int((oc_candidate as Dictionary).x)
+		var cy: int = int((oc_candidate as Dictionary).y)
+		var edge_t: Variant = CityState.get_tile(city, cx, cy)
+		if CityState.is_road_like(edge_t):
+			city.outside_connection = oc_candidate
+			(edge_t as Dictionary).outside_connection = true
+
+	# Real sunvale-city-builder JS saves omit outsideConnection: synthesize a west regional link
+	if city.outside_connection == null:
+		var pref_y: int = clampi(int(floor(float(h) * 0.5)), 0, h - 1)
+		var best_x: int = w + 1
+		var best_y: int = -1
+		for x in range(w):
+			if CityState.is_road_like(city.grid[pref_y][x]):
+				best_x = x
+				best_y = pref_y
+				break
+		if best_y < 0:
+			var best_dist: int = h + 1
+			for y in range(h):
+				for x in range(w):
+					if CityState.is_road_like(city.grid[y][x]):
+						var d_y: int = absi(y - pref_y)
+						if x < best_x or (x == best_x and d_y < best_dist):
+							best_x = x
+							best_y = y
+							best_dist = d_y
+		if best_y >= 0:
+			for px in range(0, best_x):
+				var lt: Dictionary = city.grid[best_y][px]
+				lt.type = Constants.TILE_TYPE.BRIDGE if lt.terrain == Constants.TERRAIN.WATER else Constants.TILE_TYPE.ROAD
+				lt["road_tier"] = 0
+				CityState.update_tile_capacity(lt)
+			var west_t: Dictionary = city.grid[best_y][0]
+			west_t.outside_connection = true
+			city.outside_connection = {"x": 0, "y": best_y, "dir": "west"}
 
 	recompute_simulation_fields(city)
 	return city
 
 
 static func save_city_to_file(city: Dictionary, path: String = "user://sunvale_save.json") -> bool:
-	var f := FileAccess.open(path, FileAccess.WRITE)
+	var tmp_path: String = path + ".tmp"
+	var f := FileAccess.open(tmp_path, FileAccess.WRITE)
 	if f == null:
 		return false
-	f.store_string(serialize_city(city))
+	var payload: String = serialize_city(city)
+	f.store_string(payload)
+	f.flush()
 	f.close()
-	return true
+	var abs_tmp: String = ProjectSettings.globalize_path(tmp_path)
+	var abs_dst: String = ProjectSettings.globalize_path(path)
+	if not FileAccess.file_exists(tmp_path):
+		return false
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(abs_dst)
+	var err: Error = DirAccess.rename_absolute(abs_tmp, abs_dst)
+	if err != OK:
+		err = DirAccess.copy_absolute(abs_tmp, abs_dst)
+		DirAccess.remove_absolute(abs_tmp)
+	return err == OK
 
 
 static func load_city_from_file(path: String = "user://sunvale_save.json") -> Variant:
+	last_load_was_corrupt = false
 	if not FileAccess.file_exists(path):
 		return null
 	var f := FileAccess.open(path, FileAccess.READ)
@@ -1110,5 +1244,9 @@ static func load_city_from_file(path: String = "user://sunvale_save.json") -> Va
 	f.close()
 	var loaded: Dictionary = deserialize_city(content)
 	if loaded.is_empty():
+		last_load_was_corrupt = true
+		var abs_src: String = ProjectSettings.globalize_path(path)
+		var abs_bak: String = ProjectSettings.globalize_path(path + ".corrupt")
+		DirAccess.copy_absolute(abs_src, abs_bak)
 		return null
 	return loaded
