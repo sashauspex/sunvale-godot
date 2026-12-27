@@ -347,21 +347,31 @@ static func recompute_basic_fields(city: Dictionary) -> void:
 	# zones grow only with access to that connected network (stage 2 sim
 	# must enforce growth on tile.connected).
 	var oc: Variant = city.get("outside_connection", null)
-	if oc != null:
-		var queue: Array = [Vector2i(int(oc.x), int(oc.y))]
-		var seen := {}
-		while not queue.is_empty():
-			var cur: Vector2i = queue.pop_back()
-			var key := "%d,%d" % [cur.x, cur.y]
-			if seen.has(key):
-				continue
-			seen[key] = true
-			var ct: Variant = get_tile(city, cur.x, cur.y)
-			if not is_road_like(ct):
-				continue
-			ct.connected = true
-			for d in DIRS:
-				queue.append(Vector2i(cur.x + d.x, cur.y + d.y))
+	if oc is Dictionary:
+		var ox: int = int(oc.get("x", -1))
+		var oy: int = int(oc.get("y", -1))
+		if in_bounds(city, ox, oy):
+			var seen := PackedByteArray()
+			seen.resize(w * h)
+			seen.fill(0)
+			var queue: Array[Vector2i] = [Vector2i(ox, oy)]
+			seen[oy * w + ox] = 1
+			var head: int = 0
+			while head < queue.size():
+				var cur: Vector2i = queue[head]
+				head += 1
+				var ct: Dictionary = grid[cur.y][cur.x]
+				if not is_road_like(ct):
+					continue
+				ct.connected = true
+				for d in DIRS:
+					var nx: int = cur.x + d.x
+					var ny: int = cur.y + d.y
+					if nx >= 0 and nx < w and ny >= 0 and ny < h:
+						var nidx: int = ny * w + nx
+						if seen[nidx] == 0:
+							seen[nidx] = 1
+							queue.append(Vector2i(nx, ny))
 	var unconnected := 0
 	for y2 in range(h):
 		for x2 in range(w):

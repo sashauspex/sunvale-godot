@@ -55,6 +55,7 @@ var _touches: Dictionary = {}
 var _touch_start_pos: Dictionary = {}
 var _touch_moved_px: float = 0.0
 var _two_finger_active: bool = false
+var _had_multi_touch: bool = false
 var _touch_prev_dist: float = 0.0
 var _touch_prev_angle: float = 0.0
 var _touch_prev_center: Vector2 = Vector2.ZERO
@@ -102,6 +103,7 @@ func _ready() -> void:
 	rng.randomize()
 	_prefs = load_settings(SETTINGS_PATH)
 	var loaded: Variant = Sim.load_city_from_file(SAVE_PATH)
+	var corrupt_save: bool = Sim.last_load_was_corrupt
 	if loaded is Dictionary and not (loaded as Dictionary).is_empty():
 		city = loaded
 	else:
@@ -119,8 +121,8 @@ func _ready() -> void:
 	renderer.focus_starter_city(city)
 
 	audio = AudioManager.new()
+	audio.muted = not bool(_prefs.sound_enabled)
 	add_child(audio)
-	audio.set_muted(not bool(_prefs.sound_enabled))
 
 	hud = HudUI.new()
 	add_child(hud)
@@ -130,6 +132,9 @@ func _ready() -> void:
 	hud.set_day_cycle_selection(bool(_prefs.day_cycle_enabled))
 	hud.set_sound_selection(bool(_prefs.sound_enabled))
 	_refresh_hud()
+	if corrupt_save:
+		hud.set_save_status("Повреждённое сохранение сохранено в .corrupt")
+		_show_status("Сохранение повреждено (копия в .corrupt), начата новая долина")
 	_check_pending_event_pause()
 	_maybe_show_intro()
 
@@ -189,10 +194,12 @@ func _on_intro_dismissed() -> void:
 
 
 func _on_new_story_requested() -> void:
+	hud.close_all_modals(false)
 	city = Sim.create_story_city(2026, Constants.GRID_WIDTH, Constants.GRID_HEIGHT)
 	_known_milestones = (city.get("completed_milestones", []) as Array).size()
 	_known_families = _get_story_families(city)
 	_speed_before_event = -1
+	state.paused = false
 	sim_accumulator = 0.0
 	state.selected_tile = null
 	_cancel_active_gestures()
@@ -218,15 +225,17 @@ func _on_quality_changed(level: int) -> void:
 
 func _process(delta: float) -> void:
 	var dt := minf(0.05, delta)
+	var intro_open: bool = (hud != null and hud.is_intro_open())
 	if not bool(state.paused):
 		time_sec += dt
 		var spd: int = int(state.sim_speed)
-		if spd > 0 and Sim.get_pending_event(city) == null:
+		if spd > 0 and not intro_open and Sim.get_pending_event(city) == null:
 			sim_accumulator += dt * float(spd)
 			while sim_accumulator >= SIM_STEP_INTERVAL_SEC:
 				sim_accumulator -= SIM_STEP_INTERVAL_SEC
 				_advance_month()
 				if Sim.get_pending_event(city) != null:
+					sim_accumulator = 0.0
 					break
 
 	autosave_accumulator += dt
@@ -265,6 +274,7 @@ func _check_pending_event_pause() -> void:
 	if Sim.get_pending_event(city) != null and _speed_before_event < 0:
 		_speed_before_event = 0 if bool(state.paused) else int(state.sim_speed)
 		state.paused = true
+		sim_accumulator = 0.0
 		_cancel_active_gestures()
 		_refresh_hud()
 
@@ -283,15 +293,25 @@ func _advance_month() -> void:
 		if audio != null:
 			audio.play_milestone()
 		var elog: Array = city.get("event_log", [])
-		if not elog.is_empty():
-			_show_status(str((elog[elog.size() - 1] as Dictionary).get("text", "")))
+		var ms_text: String = ""
+		for ei in range(elog.size() - 1, -1, -1):
+			var entry_var: Variant = elog[ei]
+			if entry_var is Dictionary:
+				var txt: String = str((entry_var as Dictionary).get("text", ""))
+				if txt.begins_with("Статус «"):
+					ms_text = txt
+					break
+		if ms_text.is_empty() and not elog.is_empty() and elog[elog.size() - 1] is Dictionary:
+			ms_text = str((elog[elog.size() - 1] as Dictionary).get("text", ""))
+		if not ms_text.is_empty():
+			_show_status(ms_text)
 			showed_toast = true
 	var fam_now := _get_story_families(city)
 	if fam_now > _known_families:
 		_known_families = fam_now
 		if not showed_toast:
 			var elog2: Array = city.get("event_log", [])
-			if not elog2.is_empty():
+			if not elog2.is_empty() and elog2[elog2.size() - 1] is Dictionary:
 				_show_status(str((elog2[elog2.size() - 1] as Dictionary).get("text", "")))
 	_check_pending_event_pause()
 	renderer.sync_city_tiles(city)
@@ -306,6 +326,7 @@ func _on_step_month_requested() -> void:
 	if Sim.get_pending_event(city) != null:
 		_check_pending_event_pause()
 		return
+	sim_accumulator = 0.0
 	_advance_month()
 	_show_status("Месяц: %s" % Sim.format_calendar(int(city.tick)))
 
@@ -349,11 +370,14 @@ func _on_save_requested() -> void:
 func _on_load_requested() -> void:
 	var loaded: Variant = Sim.load_city_from_file(SAVE_PATH)
 	if loaded is Dictionary and not (loaded as Dictionary).is_empty():
+		hud.close_all_modals(false)
 		city = loaded
 		_known_milestones = (city.get("completed_milestones", []) as Array).size()
 		_known_families = _get_story_families(city)
 		_save_dirty = false
 		_speed_before_event = -1
+		state.paused = false
+		sim_accumulator = 0.0
 		state.selected_tile = null
 		_cancel_active_gestures()
 		renderer.rebuild_city(city)
@@ -362,19 +386,23 @@ func _on_load_requested() -> void:
 		_overlay_dirty = true
 		_cursor_dirty = true
 		hud.set_save_status("Загружен: %s" % Sim.format_calendar(int(city.tick)))
-		hud.close_all_modals()
 		_show_status("Сохранённый город загружен")
 		_check_pending_event_pause()
+	elif Sim.last_load_was_corrupt:
+		hud.set_save_status("Файл сохранения повреждён (копия в .corrupt)")
+		_show_status("Сохранение повреждено (копия в .corrupt)")
 	else:
 		hud.set_save_status("Сохранение пока отсутствует")
 		_show_status("Сохранённого города пока нет")
 
 
 func _on_new_starter_requested() -> void:
+	hud.close_all_modals(false)
 	city = Sim.create_city(2026, Constants.GRID_WIDTH, Constants.GRID_HEIGHT, true)
 	_known_milestones = (city.get("completed_milestones", []) as Array).size()
 	_known_families = _get_story_families(city)
 	_speed_before_event = -1
+	state.paused = false
 	sim_accumulator = 0.0
 	state.selected_tile = null
 	_cancel_active_gestures()
@@ -385,6 +413,7 @@ func _on_new_starter_requested() -> void:
 	_cursor_dirty = true
 	if Sim.save_city_to_file(city, SAVE_PATH):
 		_save_dirty = false
+	_refresh_hud()
 	_show_status("Сброшено к стартовому городу")
 
 
@@ -446,8 +475,21 @@ func _input(event: InputEvent) -> void:
 	var modal_open: bool = (hud != null and hud.has_open_modal())
 	if event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
+		if st.canceled:
+			_touches.erase(st.index)
+			_touch_start_pos.erase(st.index)
+			state.is_painting = false
+			state.drag_start = null
+			state.preview_tiles = []
+			if _touches.size() < 2:
+				_two_finger_active = false
+				_touch_prev_dist = 0.0
+			if _touches.is_empty():
+				_had_multi_touch = false
+			_cursor_dirty = true
+			return
 		if not st.pressed:
-			var was_single: bool = (_touches.size() == 1 and not _two_finger_active and _touches.has(st.index))
+			var was_single: bool = (_touches.size() == 1 and not _two_finger_active and not _had_multi_touch and _touches.has(st.index))
 			_touches.erase(st.index)
 			_touch_start_pos.erase(st.index)
 			if was_single and bool(state.is_painting):
@@ -466,6 +508,8 @@ func _input(event: InputEvent) -> void:
 			if _touches.size() < 2:
 				_two_finger_active = false
 				_touch_prev_dist = 0.0
+			if _touches.is_empty():
+				_had_multi_touch = false
 		return
 
 	# Ensure drag states always release even if pointer ends over HUD controls
@@ -479,14 +523,16 @@ func _input(event: InputEvent) -> void:
 				state.is_panning = false
 			elif mb.button_index == MOUSE_BUTTON_MIDDLE:
 				state.is_panning = false
-			elif mb.button_index == MOUSE_BUTTON_LEFT and bool(state.is_painting):
-				var to_commit: Array = state.preview_tiles.duplicate()
-				state.is_painting = false
-				state.drag_start = null
-				state.preview_tiles = []
-				if not modal_open:
-					_commit_tiles(to_commit)
-				_cursor_dirty = true
+			elif mb.button_index == MOUSE_BUTTON_LEFT:
+				state.is_panning = false
+				if bool(state.is_painting):
+					var to_commit: Array = state.preview_tiles.duplicate()
+					state.is_painting = false
+					state.drag_start = null
+					state.preview_tiles = []
+					if not modal_open:
+						_commit_tiles(to_commit)
+					_cursor_dirty = true
 
 
 func _handle_screen_touch(st: InputEventScreenTouch) -> void:
@@ -496,6 +542,7 @@ func _handle_screen_touch(st: InputEventScreenTouch) -> void:
 		if _touches.size() == 1:
 			_touch_moved_px = 0.0
 			_two_finger_active = false
+			_had_multi_touch = false
 			if str(state.tool) != Constants.TOOLS.INSPECT:
 				var tile_pos := renderer.screen_to_tile(st.position)
 				state.hover_tile = tile_pos
@@ -505,6 +552,7 @@ func _handle_screen_touch(st: InputEventScreenTouch) -> void:
 				_cursor_dirty = true
 		elif _touches.size() >= 2:
 			_two_finger_active = true
+			_had_multi_touch = true
 			state.is_painting = false
 			state.drag_start = null
 			state.preview_tiles = []
@@ -519,9 +567,8 @@ func _handle_screen_touch(st: InputEventScreenTouch) -> void:
 
 func _handle_screen_drag(sd: InputEventScreenDrag) -> void:
 	if not _touches.has(sd.index):
-		_touches[sd.index] = sd.position
-	else:
-		_touches[sd.index] = sd.position
+		return
+	_touches[sd.index] = sd.position
 
 	if _touches.size() >= 2:
 		var keys := _touches.keys()
@@ -540,9 +587,10 @@ func _handle_screen_drag(sd: InputEventScreenDrag) -> void:
 		_touch_prev_angle = angle
 		_touch_prev_center = center
 		_two_finger_active = true
+		_had_multi_touch = true
 		return
 
-	if _two_finger_active:
+	if _two_finger_active or _had_multi_touch:
 		return
 
 	_touch_moved_px += sd.relative.length()
@@ -613,7 +661,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_show_status("Пауза" if bool(state.paused) else "Симуляция активна")
 		elif kc == KEY_M:
 			_on_step_month_requested()
-		elif kc == KEY_N:
+		elif kc == KEY_N and event.ctrl_pressed and event.shift_pressed:
 			_generate_new_map()
 		return
 
@@ -679,11 +727,13 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _generate_new_map() -> void:
+	hud.close_all_modals(false)
 	var new_seed := rng.randi_range(1000, 999999)
 	city = Sim.create_story_city(new_seed, Constants.GRID_WIDTH, Constants.GRID_HEIGHT)
 	_known_milestones = (city.get("completed_milestones", []) as Array).size()
 	_known_families = _get_story_families(city)
 	_speed_before_event = -1
+	state.paused = false
 	sim_accumulator = 0.0
 	state.selected_tile = null
 	_cancel_active_gestures()

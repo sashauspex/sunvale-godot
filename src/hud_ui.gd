@@ -877,6 +877,10 @@ func show_story_intro() -> void:
 		open_modal(_modal_intro)
 
 
+func is_intro_open() -> bool:
+	return _modal_intro != null and _modal_intro.visible
+
+
 func has_open_modal() -> bool:
 	for m in [_modal_budget, _modal_save, _modal_help, _modal_intro, _modal_event]:
 		if m != null and m.visible:
@@ -884,12 +888,12 @@ func has_open_modal() -> bool:
 	return false
 
 
-func close_all_modals() -> bool:
+func close_all_modals(emit_intro: bool = true) -> bool:
 	var closed := false
 	for m in [_modal_budget, _modal_save, _modal_help, _modal_intro]:
 		if m != null and m.visible:
 			m.visible = false
-			if m == _modal_intro:
+			if m == _modal_intro and emit_intro:
 				intro_dismissed.emit()
 			closed = true
 	return closed

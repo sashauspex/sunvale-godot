@@ -198,6 +198,10 @@ func _build_city_hum_loop() -> AudioStreamWAV:
 	return _make_wav(buf, true)
 
 
+var _last_amb_evening: float = -1.0
+var _last_amb_pop: int = -1
+
+
 func _build_players() -> void:
 	for _i in range(4):
 		var sp := AudioStreamPlayer.new()
@@ -220,25 +224,39 @@ func _build_players() -> void:
 	_hum_player.volume_db = -30.0
 	add_child(_hum_player)
 
-	# Safe start (browser autoplay policies ignore silently until user gesture)
-	_birds_player.play()
-	_crickets_player.play()
-	_hum_player.play()
+	# Respect initial muted state so ambience never flickers on before set_muted()
+	if muted:
+		_birds_player.stream_paused = true
+		_crickets_player.stream_paused = true
+		_hum_player.stream_paused = true
+	else:
+		# Safe start (browser autoplay policies ignore silently until user gesture)
+		_birds_player.play()
+		_crickets_player.play()
+		_hum_player.play()
 
 
 func set_muted(is_muted: bool) -> void:
 	muted = is_muted
-	if _birds_player != null:
-		_birds_player.stream_paused = muted
-	if _crickets_player != null:
-		_crickets_player.stream_paused = muted
-	if _hum_player != null:
-		_hum_player.stream_paused = muted
+	for p_var in [_birds_player, _crickets_player, _hum_player]:
+		var p: AudioStreamPlayer = p_var
+		if p == null:
+			continue
+		p.stream_paused = muted
+		if not muted and not p.playing:
+			p.play()
+	if not muted:
+		_last_amb_evening = -1.0
+		_last_amb_pop = -1
 
 
 func update_ambience(evening_factor: float, population: int) -> void:
 	if muted or _birds_player == null or _crickets_player == null or _hum_player == null:
 		return
+	if absf(evening_factor - _last_amb_evening) < 0.005 and population == _last_amb_pop:
+		return
+	_last_amb_evening = evening_factor
+	_last_amb_pop = population
 	var day_w: float = clampf(1.0 - evening_factor * 1.15, 0.0, 1.0)
 	var eve_w: float = clampf((evening_factor - 0.25) / 0.70, 0.0, 1.0)
 	var pop_w: float = clampf(float(population) / 600.0, 0.08, 1.0)
