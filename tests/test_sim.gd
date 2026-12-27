@@ -8,11 +8,11 @@ const Sim = preload("res://src/sim.gd")
 var _failed: bool = false
 
 
-func _assert(cond: bool, msg: String) -> void:
+func _assert(cond: bool, msg: String, code: int = 1) -> void:
 	if not cond:
 		_failed = true
 		printerr("FAIL: " + msg)
-		quit(1)
+		quit(code)
 
 
 func _connect_edge_road(city: Dictionary, y: int, max_x: int) -> void:
@@ -163,15 +163,15 @@ func _init() -> void:
 		js_grid.append(jrow)
 	var js_raw := JSON.stringify({"version": 1, "name": "JsCity", "seed": 7, "width": 8, "height": 6, "tick": 3, "funds": 1500, "taxRate": 9, "grid": js_grid})
 	var js_city := Sim.deserialize_city(js_raw)
-	_assert(not js_city.is_empty(), "JS save without outsideConnection loads")
-	_assert(js_city.outside_connection != null, "synthesized outside_connection created")
-	_assert(CityState.get_tile(js_city, 1, 3).type == Constants.TILE_TYPE.BRIDGE, "synthesized link builds bridge over water")
-	_assert(bool(CityState.get_tile(js_city, 4, 2).connected), "residential tile connected via synthesized west link")
+	_assert(not js_city.is_empty(), "JS save without outsideConnection loads", 30)
+	_assert(js_city.outside_connection != null, "synthesized outside_connection created", 31)
+	_assert(CityState.get_tile(js_city, 1, 3).type == Constants.TILE_TYPE.BRIDGE, "synthesized link builds bridge over water", 32)
+	_assert(bool(CityState.get_tile(js_city, 4, 2).connected), "residential tile connected via synthesized west link", 33)
 
 	# 11. Malformed/null/oversized save validation, atomic file save & .corrupt backup
-	_assert(Sim.deserialize_city("not json {{{").is_empty(), "invalid JSON returns empty dict")
-	_assert(Sim.deserialize_city(JSON.stringify({"width": 200, "height": 18, "grid": []})).is_empty(), "oversized width rejected")
-	_assert(Sim.deserialize_city(JSON.stringify({"width": 2, "height": 2, "grid": []})).is_empty(), "undersized width rejected")
+	_assert(Sim.deserialize_city("not json {{{").is_empty(), "invalid JSON returns empty dict", 34)
+	_assert(Sim.deserialize_city(JSON.stringify({"width": 200, "height": 18, "grid": []})).is_empty(), "oversized width rejected", 35)
+	_assert(Sim.deserialize_city(JSON.stringify({"width": 2, "height": 2, "grid": []})).is_empty(), "undersized width rejected", 36)
 	var dirty_grid: Array = []
 	for dy in range(4):
 		var drow: Array = []
@@ -183,19 +183,19 @@ func _init() -> void:
 		"history": ["bad", {"tick": 1, "population": 10, "funds": 100}],
 		"completed_milestones": [123, "hamlet"], "modifiers": ["bad"], "event_log": [42], "grid": dirty_grid,
 	}))
-	_assert(not dirty_city.is_empty(), "save with null scalars and bad enums sanitized instead of crashing")
-	_assert(int(dirty_city.tax_rate) == 12, "null snake_case tax_rate falls back to camelCase taxRate")
-	_assert(dirty_city.outside_connection == null, "outside_connection not stamped on non-road tile")
-	_assert((dirty_city.completed_milestones as Array).size() == 1 and (dirty_city.history as Array).size() == 1, "array entry types filtered")
+	_assert(not dirty_city.is_empty(), "save with null scalars and bad enums sanitized instead of crashing", 37)
+	_assert(int(dirty_city.tax_rate) == 12, "null snake_case tax_rate falls back to camelCase taxRate", 38)
+	_assert(dirty_city.outside_connection == null, "outside_connection not stamped on non-road tile", 39)
+	_assert((dirty_city.completed_milestones as Array).size() == 1 and (dirty_city.history as Array).size() == 1, "array entry types filtered", 40)
 	var tmp_save := "user://test_run7_save.json"
-	_assert(Sim.save_city_to_file(defer_c, tmp_save), "atomic save succeeds")
+	_assert(Sim.save_city_to_file(defer_c, tmp_save), "atomic save succeeds", 41)
 	var reloaded_f: Variant = Sim.load_city_from_file(tmp_save)
-	_assert(reloaded_f is Dictionary and not (reloaded_f as Dictionary).is_empty() and not Sim.last_load_was_corrupt, "atomic save reloads cleanly")
+	_assert(reloaded_f is Dictionary and not (reloaded_f as Dictionary).is_empty() and not Sim.last_load_was_corrupt, "atomic save reloads cleanly", 42)
 	var bf := FileAccess.open(tmp_save, FileAccess.WRITE)
 	bf.store_string("{corrupt")
 	bf.close()
 	var bad_loaded: Variant = Sim.load_city_from_file(tmp_save)
-	_assert(bad_loaded == null and Sim.last_load_was_corrupt and FileAccess.file_exists(tmp_save + ".corrupt"), "corrupt save sets flag and backs up .corrupt")
+	_assert(bad_loaded == null and Sim.last_load_was_corrupt and FileAccess.file_exists(tmp_save + ".corrupt"), "corrupt save sets flag and backs up .corrupt", 43)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_save))
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_save + ".corrupt"))
 
@@ -205,7 +205,7 @@ func _init() -> void:
 	debt_h.growth = 90
 	debt_c.funds = -500
 	Sim.step_simulation(debt_c, func() -> float: return 0.5)
-	_assert(int(debt_h.level) == 1 and int(debt_h.growth) <= 90, "debt freezes zone growth and level up")
+	_assert(int(debt_h.level) == 1 and int(debt_h.growth) <= 90, "debt freezes zone growth and level up", 44)
 	var nopwr := Sim.create_city(2026, 24, 18, false)
 	_connect_edge_road(nopwr, 5, 5)
 	var nh: Dictionary = CityState.get_tile(nopwr, 3, 4)
@@ -214,7 +214,7 @@ func _init() -> void:
 	nh.level = 1
 	nh.growth = 95
 	Sim.step_simulation(nopwr, func() -> float: return 0.9)
-	_assert(not bool(nh.powered) and int(nh.level) == 1, "unpowered residential capped at level 1")
+	_assert(not bool(nh.powered) and int(nh.level) == 1, "unpowered residential capped at level 1", 45)
 
 	# 13. Clinic & park raise happiness; industrial smog lowers happiness
 	var hc := Sim.create_city(2026, 24, 18, false)
@@ -229,27 +229,27 @@ func _init() -> void:
 	CityState.get_tile(hc, 3, 6).terrain = Constants.TERRAIN.GRASS
 	Sim.apply_tool(hc, 3, 6, Constants.TOOLS.CLINIC)
 	Sim.recompute_simulation_fields(hc)
-	_assert(int(h_near.happiness) > int(h_far.happiness), "clinic raises nearby residential happiness")
+	_assert(int(h_near.happiness) > int(h_far.happiness), "clinic raises nearby residential happiness", 46)
 	var hap_clean: int = int(h_far.happiness)
 	CityState.get_tile(hc, 12, 4).terrain = Constants.TERRAIN.GRASS
 	Sim.apply_tool(hc, 12, 4, Constants.TOOLS.INDUSTRIAL)
 	CityState.get_tile(hc, 12, 4).level = 2
 	Sim.recompute_simulation_fields(hc)
 	var smog_before: float = float(h_far.pollution)
-	_assert(int(h_far.happiness) < hap_clean and smog_before > 0.0, "industrial smog lowers nearby happiness")
+	_assert(int(h_far.happiness) < hap_clean and smog_before > 0.0, "industrial smog lowers nearby happiness", 47)
 	CityState.get_tile(hc, 13, 6).terrain = Constants.TERRAIN.GRASS
 	Sim.apply_tool(hc, 13, 6, Constants.TOOLS.PARK)
 	Sim.recompute_simulation_fields(hc)
-	_assert(float(h_far.pollution) < smog_before, "park reduces nearby smog")
+	_assert(float(h_far.pollution) < smog_before, "park reduces nearby smog", 48)
 
 	# 14. Tax shifts raise/lower revenue and shift happiness/demand inversely
 	var tx_lo := Sim.create_city(2026, 24, 18, true)
 	var tx_hi := Sim.create_city(2026, 24, 18, true)
 	Sim.set_tax_rate(tx_lo, 5)
 	Sim.set_tax_rate(tx_hi, 15)
-	_assert(int(tx_hi.budget.total_revenue) > int(tx_lo.budget.total_revenue), "higher tax raises revenue")
-	_assert(int(tx_lo.metrics.happiness) > int(tx_hi.metrics.happiness), "lower tax improves happiness")
-	_assert(int(tx_lo.demand.residential) > int(tx_hi.demand.residential), "lower tax boosts residential demand")
+	_assert(int(tx_hi.budget.total_revenue) > int(tx_lo.budget.total_revenue), "higher tax raises revenue", 49)
+	_assert(int(tx_lo.metrics.happiness) > int(tx_hi.metrics.happiness), "lower tax improves happiness", 50)
+	_assert(int(tx_lo.demand.residential) > int(tx_hi.demand.residential), "lower tax boosts residential demand", 51)
 
 	# 15. Disconnected level-2 building decays down to level 1
 	var dec_c := Sim.create_city(2026, 24, 18, false)
@@ -259,7 +259,7 @@ func _init() -> void:
 	dec_h.level = 2
 	dec_h.growth = 0
 	Sim.step_simulation(dec_c, func() -> float: return 0.1)
-	_assert(int(dec_h.level) == 1, "disconnected zone with 0 growth decays down a level")
+	_assert(int(dec_h.level) == 1, "disconnected zone with 0 growth decays down a level", 52)
 
 	# 16. Exact MapGen.generate_terrain(2026) parity with sunvale-city-builder/src/mapgen.js
 	var MapGenScript := preload("res://src/map_gen.gd")
@@ -285,7 +285,7 @@ func _init() -> void:
 			v_sum += int(mt.variant)
 			fnv = ((fnv ^ ch) * 16777619) & 0xFFFFFFFF
 			fnv = ((fnv ^ int(mt.variant)) * 16777619) & 0xFFFFFFFF
-	_assert(w_cnt == 32 and f_cnt == 36 and g_cnt == 364 and v_sum == 662 and fnv == 1648869237, "MapGen(2026) matches JS reference byte-for-byte (fnv=%d)" % fnv)
+	_assert(w_cnt == 32 and f_cnt == 36 and g_cnt == 364 and v_sum == 662 and fnv == 1648869237, "MapGen(2026) matches JS reference byte-for-byte (fnv=%d)" % fnv, 53)
 
 	if _failed:
 		quit(1)

@@ -28,7 +28,7 @@ jobs:
           for t in tests/test_*.gd; do
             idx=$((idx+1))
             echo "=== Running $t ==="
-            timeout 60 ./Godot_v4.8-stable_linux.x86_64 --headless --path . --script "res://$t" || exit $((10+idx))
+            timeout 60 ./Godot_v4.8-stable_linux.x86_64 --headless --path . --script "res://$t" || { rc=$?; if [ $rc -ge 20 ]; then exit $rc; else exit $((10+idx)); fi; }
           done
   build:
     needs: test
